@@ -172,6 +172,16 @@ pub fn start_menu_shortcut(name: &str, target: &std::path::Path) -> io::Result<(
     }
 }
 
+/// A path as the `Exec` key takes it. Quotes only when needed: `xdg-mime` takes them as part of the name.
+#[cfg(not(windows))]
+fn exec_word(path: &str) -> String {
+    if path.chars().all(|c| c.is_alphanumeric() || "/._-+".contains(c)) {
+        return path.to_owned();
+    }
+    // Inside quotes, these four are escaped.
+    format!("\"{}\"", path.replace('\\', r"\\").replace('"', "\\\"").replace('$', "\\$").replace('`', "\\`"))
+}
+
 /// Puts the program in the application menu, with a `.desktop` file (it is plain text: nothing runs to make it).
 #[cfg(not(windows))]
 pub fn start_menu_shortcut(name: &str, target: &std::path::Path) -> io::Result<()> {
@@ -181,13 +191,39 @@ pub fn start_menu_shortcut(name: &str, target: &std::path::Path) -> io::Result<(
 /// The same, offering the program for those MIME types in "Open with" (`text/markdown`).
 #[cfg(not(windows))]
 pub fn desktop_entry(name: &str, target: &std::path::Path, mime: &[&str]) -> io::Result<()> {
-    // Inside quotes, the Exec key wants these four escaped.
-    let exec = target.display().to_string().replace('\\', r"\\").replace('"', "\\\"").replace('$', "\\$").replace('`', "\\`");
+    let target = if mime.is_empty() { target.to_path_buf() } else { without_spaces(name, target) };
+    let exec = exec_word(&target.display().to_string());
     let link = start_menu_link(name)?;
     if let Some(parent) = link.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(link, format!("[Desktop Entry]\nType=Application\nName={name}\nExec=\"{exec}\" %F\nIcon={}\nTerminal=false\nCategories=Utility;\nStartupNotify=false\n{}", app_slug(name), if mime.is_empty() { String::new() } else { format!("MimeType={};\n", mime.join(";")) }))
+    fs::write(link, format!("[Desktop Entry]\nType=Application\nName={name}\nExec={exec} %F\nIcon={}\nTerminal=false\nCategories=Utility;\nStartupNotify=false\n{}", app_slug(name), if mime.is_empty() { String::new() } else { format!("MimeType={};\n", mime.join(";")) }))
+}
+
+/// The short way to a program: a link in `~/.local/bin`.
+#[cfg(not(windows))]
+pub fn command_link(name: &str) -> io::Result<PathBuf> {
+    Ok(env_dir("HOME")?.join(".local/bin").join(app_slug(name)))
+}
+
+/// `xdg-mime` cuts the `Exec` line at the first space, quotes or not, finds no program there and answers that the
+/// default is another. A program that opens kinds of files is named by its link instead. Something of the user's
+/// already in that place is left alone.
+#[cfg(not(windows))]
+fn without_spaces(name: &str, target: &Path) -> PathBuf {
+    if !target.to_string_lossy().contains(char::is_whitespace) {
+        return target.to_path_buf();
+    }
+    let linked = || -> io::Result<PathBuf> {
+        let link = command_link(name)?;
+        fs::create_dir_all(link.parent().unwrap_or(Path::new("")))?;
+        if link.symlink_metadata().is_ok_and(|there| there.is_symlink()) {
+            fs::remove_file(&link)?;
+        }
+        std::os::unix::fs::symlink(target, &link)?;
+        Ok(link)
+    };
+    linked().unwrap_or_else(|_| target.to_path_buf())
 }
 
 /// What there is to know about an installed program, where Linux has no "Installed apps": its version, in a file.

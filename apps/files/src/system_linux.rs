@@ -19,7 +19,7 @@ use std::{
 
 use crate::extras::Wake;
 use talis_shared::plasma_keys;
-use talis_shared::install::{data_home, desktop_entry, install_icon, remove_icon, install_dir, installed_version, log_failure, replace_exe, roll_back, start_menu_link, start_staying, write_version};
+use talis_shared::install::{command_link, data_home, desktop_entry, install_icon, remove_icon, install_dir, installed_version, log_failure, replace_exe, roll_back, start_menu_link, start_staying, write_version};
 
 /// What other launches sent and the window has not picked up yet.
 static INBOX: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -190,6 +190,10 @@ pub fn update() -> io::Result<()> {
             replace_exe(&source, &target, &old)?;
         }
         write_version(&dir, crate::VERSION)?;
+        // An entry written by an earlier version is brought up to date.
+        if start_menu_link(APP)?.is_file() {
+            desktop_entry(APP, &target, &[FOLDERS])?;
+        }
         if was_background && !another_runs {
             start_staying({
                 let mut command = Command::new(&target);
@@ -432,12 +436,8 @@ pub fn install(chosen: Options) -> io::Result<()> {
     let target = install_dir(APP)?.join(EXE);
     update()?;
     install_icon(APP, include_bytes!("../assets/talis-files.ico"))?;
+    // Its file is `DESKTOP`, the name `xdg-mime` is given.
     desktop_entry(APP, &target, &[FOLDERS])?;
-    // The entry has to carry the name `xdg-mime` is given.
-    let link = start_menu_link(APP)?;
-    if let Some(wanted) = link.parent().map(|dir| dir.join(DESKTOP)).filter(|wanted| *wanted != link) {
-        fs::rename(&link, wanted)?;
-    }
     set_default_explorer(chosen.default_explorer)?;
     set_background(chosen.background)?;
     set_launcher(chosen.launcher || chosen.windows_key)?;
@@ -464,6 +464,11 @@ pub fn uninstall() -> io::Result<()> {
     let _ = set_launcher(false);
     let _ = fs::remove_file(data_home()?.join("applications").join(DESKTOP));
     remove_icon(APP);
+    if let Ok(link) = command_link(APP)
+        && fs::read_link(&link).is_ok_and(|to| install_dir(APP).is_ok_and(|dir| to.starts_with(dir)))
+    {
+        let _ = fs::remove_file(link);
+    }
     if let Some(index) = crate::index::cache_file() {
         let _ = fs::remove_file(index);
     }
