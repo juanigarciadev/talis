@@ -30,10 +30,11 @@ sed -i "s/^version = \"[^\"]*\"/version = \"$version\"/" "apps/$app/Cargo.toml"
 grep -q "^version = \"$version\"" "apps/$app/Cargo.toml" || { echo "could not set the version in apps/$app/Cargo.toml"; exit 1; }
 cargo build --release -p "talis-$app" -p talis-sign
 cargo test --release
-# The Download links of the READMEs point at the newest installer.
-sed -i "s#releases/download/$app-v[0-9.]*/#releases/download/$app-v$version/#g" README.md "apps/$app/README.md"
+# The installer links of the READMEs point at the newest one. The other files are not made here, so their links stay
+# on the release that has them.
+sed -i "s#releases/download/$app-v[0-9.]*/$setup#releases/download/$app-v$version/$setup#g" README.md README.es.md "apps/$app/README.md"
 # Adding also settles the line endings sed rewrote, so the tree stays clean for the next release.
-git add "apps/$app/Cargo.toml" Cargo.lock README.md "apps/$app/README.md"
+git add "apps/$app/Cargo.toml" Cargo.lock README.md README.es.md "apps/$app/README.md"
 git diff --cached --quiet || git commit -m "$name $version"
 git tag "$app-v$version"
 git push origin main "$app-v$version"

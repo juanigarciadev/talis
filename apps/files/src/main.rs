@@ -774,6 +774,8 @@ struct App {
     /// What is on its way to the recycle bin, on another thread, and where each batch reports back.
     binning: Vec<PathBuf>,
     binned: (mpsc::Sender<Binned>, mpsc::Receiver<Binned>),
+    /// Messages of what could not be opened: the opening itself happens on another thread.
+    launched: (mpsc::Sender<String>, mpsc::Receiver<String>),
     /// Textures no longer used.
     garbage: Vec<Arc<RenderImage>>,
     copy_text: Option<String>,
@@ -1054,6 +1056,7 @@ impl App {
             restoring: false,
             binning: Vec::new(),
             binned: mpsc::channel(),
+            launched: mpsc::channel(),
             undo: Vec::new(),
             redo: Vec::new(),
             grid: config.general.default_view == config::View::Grid,
@@ -1773,8 +1776,31 @@ impl App {
                 Ok(file) => Done { open: vec![file], ..Done::default() },
                 Err(e) => Done { errors: vec![e.to_string()], ..Done::default() },
             });
-        } else if let Err(e) = opener::open(&path).inspect(|()| recent::note(&path)) {
-            self.dialog = Some(Dialog::Message(trf!("Could not open: {e}", "No se pudo abrir: {e}")));
+        } else {
+            self.launch(path.into(), true, |e| trf!("Could not open: {e}", "No se pudo abrir: {e}"));
+        }
+    }
+
+    /// Hands a file or an address to the system, outside the interface thread. ShellExecute waits for the
+    /// program and Windows keeps handling messages meanwhile: if a timer of the window expired in that wait
+    /// it would run inside the update that is still holding the app, and the borrow would blow up.
+    fn launch(&self, target: std::ffi::OsString, note: bool, failed: impl FnOnce(String) -> String + Send + 'static) {
+        let (errors, wake) = (self.launched.0.clone(), self.wake.clone());
+        std::thread::spawn(move || {
+            match opener::open(&target) {
+                Ok(()) if note => recent::note(Path::new(&target)),
+                Ok(()) => {}
+                Err(e) => {
+                    let _ = errors.send(failed(e.to_string()));
+                    wake.ping();
+                }
+            }
+        });
+    }
+
+    fn receive_launched(&mut self) {
+        while let Ok(message) = self.launched.1.try_recv() {
+            self.dialog = Some(Dialog::Message(message));
         }
     }
 
@@ -2769,9 +2795,7 @@ impl App {
                 // The whole report goes by the clipboard (the address of the form has a limit) and the form opens.
                 self.copy_text = Some(text.clone());
                 let url = talis_shared::log::issue_url("juanigarciadev/talis", &format!("Talis Files {}: ", VERSION), &text);
-                if let Err(e) = opener::open(url) {
-                    self.dialog = Some(Dialog::Message(trf!("Could not open the browser: {e}", "No se pudo abrir el navegador: {e}")));
-                }
+                self.launch(url.into(), false, |e| trf!("Could not open the browser: {e}", "No se pudo abrir el navegador: {e}"));
             }
             Dialog::BulkRename(paths, pattern) => {
                 let (done, errors) = ops::bulk_rename(&paths, &pattern);
@@ -2823,6 +2847,7 @@ impl App {
         self.reload_config_if_changed();
         self.receive_opened();
         self.receive_binned();
+        self.receive_launched();
         if self.index_pending && self.index.as_ref().is_some_and(|i| i.status().0) {
             self.index_pending = false;
             if self.search_everywhere && !self.search.trim().is_empty() {
@@ -2849,9 +2874,7 @@ impl App {
                 }
             }
             for file in &done.open {
-                if let Err(e) = opener::open(file) {
-                    self.dialog = Some(Dialog::Message(trf!("Could not open: {e}", "No se pudo abrir: {e}")));
-                }
+                self.launch(file.into(), false, |e| trf!("Could not open: {e}", "No se pudo abrir: {e}"));
             }
             let errors = done.errors;
             if !errors.is_empty() {
