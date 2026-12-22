@@ -44,8 +44,9 @@ printf '%s %s\r\n\r\nRun talis-%s.exe from this folder: nothing is installed.\r\
 (cd "$tmp" && zip -qr "$OLDPWD/$dist/$portable" "$stem-$version")
 rm -rf "$tmp"
 
-# The "Download" links of the READMEs point at the newest installer.
-sed -i "s#releases/download/$app-v[0-9.]*/#releases/download/$app-v$version/#g" README.md README.es.md "apps/$app/README.md"
+# The "Download" links of the READMEs point at the newest files: the version is in the tag and in most file names.
+sed -i -E -e "s#(releases/download/$app-v[0-9.]+/($stem-|$slug[-_]))[0-9]+\.[0-9]+\.[0-9]+#\1$version#g" \
+    -e "s#releases/download/$app-v[0-9.]+/#releases/download/$app-v$version/#g" README.md README.es.md "apps/$app/README.md"
 git add README.md README.es.md "apps/$app/README.md"
 git diff --cached --quiet || git commit -q -m "$name $version"
 
