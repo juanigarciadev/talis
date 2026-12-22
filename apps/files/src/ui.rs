@@ -4334,7 +4334,11 @@ impl Explorer {
             head = head.child(pill("browser", tr("Open in browser", "Abrir en el navegador"), p.field, p.text).flex_none().cursor_pointer().on_click(
                 move |_, _, _| {
                     // If it fails, the preview stays open.
-                    let _ = opener::open(&target);
+                    // Outside the interface thread (see `App::launch`).
+                    let target = target.clone();
+                    std::thread::spawn(move || {
+                        let _ = opener::open(&target);
+                    });
                 },
             ));
         }

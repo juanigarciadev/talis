@@ -35,7 +35,7 @@ pub fn init(dir: &Path) {
         std::panic::set_hook(Box::new(move |info| {
             let place = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
             let message = info.payload().downcast_ref::<&str>().map(|s| (*s).to_owned()).or_else(|| info.payload().downcast_ref::<String>().cloned()).unwrap_or_default();
-            note("PANIC", &format!("at {place}: {}", message.chars().take(160).collect::<String>()));
+            note("PANIC", &format!("at {place}: {}", message.chars().take(600).collect::<String>()));
             previous(info);
         }));
     }

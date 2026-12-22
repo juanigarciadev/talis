@@ -929,9 +929,8 @@ impl Explorer {
             .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| {
                 theme::write_guides();
-                if let Err(e) = opener::open(theme::folder()) {
-                    this.app.dialog = Some(Dialog::Message(trf!("Could not open {}: {e}", "No se pudo abrir {}: {e}", theme::folder().display())));
-                }
+                let name = theme::folder().display().to_string();
+                this.app.launch(theme::folder().into(), false, move |e| trf!("Could not open {}: {e}", "No se pudo abrir {}: {e}", name));
                 cx.notify();
             }));
         let edit = self
@@ -1385,9 +1384,8 @@ impl Explorer {
                     let config = this.app.config.clone();
                     this.app.set_config(config);
                 }
-                if let Err(e) = opener::open(&file) {
-                    this.app.dialog = Some(Dialog::Message(trf!("Could not open {}: {e}", "No se pudo abrir {}: {e}", file.display())));
-                }
+                let name = file.display().to_string();
+                this.app.launch(file.clone().into(), false, move |e| trf!("Could not open {}: {e}", "No se pudo abrir {}: {e}", name));
                 let _ = window;
                 cx.notify();
             })))
