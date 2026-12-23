@@ -1,5 +1,18 @@
 # Talis Replay
 
+## 0.3.0
+
+### Features
+
+- Several screens can be recorded at once, side by side as they are on the desk. Which ones is chosen in the
+  settings (Windows and Linux). On Linux the system asks for permission when one not shared before is chosen.
+- On Windows, a saved clip sounds with the same soft note as on Linux.
+
+### Fixes
+
+- On Linux, the shortcuts work when the recorder was opened from Talis Files' launcher or from a terminal.
+- On Linux, a monitor turned on its side is listed and recorded with its width and height as seen.
+
 ## 0.2.0
 
 ### Features
