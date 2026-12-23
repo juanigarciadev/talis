@@ -194,13 +194,14 @@ pub fn frame(clip: &Path, at: f64) -> Option<(u32, u32, Vec<u8>)> {
     }
 }
 
-/// Writes to `out` the part between `from` and `to` seconds, nothing compressed again: it starts at the whole
-/// picture at or before `from`.
+/// Writes to `out` the part between `from` and `to` seconds. From the start of the clip nothing is compressed again;
+/// cut further in, the picture is, because a copy could only begin at a whole one, before the moment asked.
 pub fn trim(clip: &Path, from: f64, to: f64, out: &Path) -> Result<()> {
     let done = unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
-        cut(clip, out, (from * SECOND as f64) as i64, (to * SECOND as f64) as i64)
+        let (start, end) = ((from * SECOND as f64) as i64, (to * SECOND as f64) as i64);
+        if from > 0.05 { recut(clip, out, start, end) } else { cut(clip, out, start, end) }
     };
     if let Err(e) = done {
         let _ = std::fs::remove_file(out);
@@ -249,6 +250,79 @@ unsafe fn cut(from: &Path, to: &Path, start: i64, end: i64) -> Result<()> {
                     if time >= first {
                         sample.SetSampleTime(time - first)?;
                         sample.SetSampleDuration(sample.GetSampleDuration().unwrap_or(0).min(end - time))?;
+                        writer.WriteSample(track, &sample)?;
+                    }
+                }
+                if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                    break;
+                }
+            }
+        }
+        writer.Finalize()
+    }
+}
+
+/// As [`cut`], but beginning at `start` exactly: the picture is decoded and compressed again, the sounds are copied.
+unsafe fn recut(from: &Path, to: &Path, start: i64, end: i64) -> Result<()> {
+    unsafe {
+        let mut attributes = None;
+        MFCreateAttributes(&mut attributes, 2)?;
+        let attributes = attributes.ok_or(E_FAIL)?;
+        attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
+        attributes.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
+        let reader = MFCreateSourceReaderFromURL(&HSTRING::from(from), &attributes)?;
+        let (video, sounds) = streams(&reader)?;
+
+        let native = reader.GetNativeMediaType(video, 0)?;
+        let size = native.GetUINT64(&MF_MT_FRAME_SIZE)?;
+        let (width, height) = ((size >> 32) as u32, size as u32);
+        let rate = native.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or(60 << 32 | 1);
+        let fps = (((rate >> 32) as f64 / (rate & 0xffff_ffff).max(1) as f64).round() as u32).max(1);
+        // A little above what the clip has, so that it does not look worse.
+        let duration = reader.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)?;
+        let seconds = (u64::try_from(&duration)? as f64 / SECOND as f64).max(1.0);
+        let average = (std::fs::metadata(from).map_or(0, |m| m.len()) as f64 * 8.0 / seconds) as u32;
+        let bitrate = native.GetUINT32(&MF_MT_AVG_BITRATE).unwrap_or(average).max(1_000_000) / 4 * 5;
+        reader.SetStreamSelection(video, true)?;
+        reader.SetCurrentMediaType(video, None, &video_type(MFVideoFormat_NV12, width, height, fps)?)?;
+
+        let mut options = None;
+        MFCreateAttributes(&mut options, 2)?;
+        let options = options.ok_or(E_FAIL)?;
+        options.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
+        options.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
+        let writer = MFCreateSinkWriterFromURL(&HSTRING::from(to), None, &options)?;
+        let out = video_type(MFVideoFormat_H264, width, height, fps)?;
+        out.SetUINT32(&MF_MT_AVG_BITRATE, bitrate)?;
+        out.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
+        // In the order they were in: the picture, the mix and each source.
+        let track = writer.AddStream(&out)?;
+        writer.SetInputMediaType(track, &reader.GetCurrentMediaType(video)?, None)?;
+        let mut tracks = vec![(video, track)];
+        for &stream in &sounds {
+            let kind = reader.GetNativeMediaType(stream, 0)?;
+            let track = writer.AddStream(&kind)?;
+            writer.SetInputMediaType(track, &kind, None)?;
+            reader.SetStreamSelection(stream, true)?;
+            tracks.push((stream, track));
+        }
+        writer.BeginWriting()?;
+        reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(start))?;
+        for (stream, track) in tracks {
+            loop {
+                let (mut flags, mut time, mut sample) = (0, 0, None);
+                reader.ReadSample(stream, 0, None, Some(&mut flags), Some(&mut time), Some(&mut sample))?;
+                if let Some(sample) = sample {
+                    if time >= end {
+                        break;
+                    }
+                    let lasts = sample.GetSampleDuration().unwrap_or(0);
+                    // Of the picture, also the one already on screen at the start.
+                    let inside = if stream == video { time + lasts > start } else { time >= start };
+                    if inside {
+                        let at = (time - start).max(0);
+                        sample.SetSampleTime(at)?;
+                        sample.SetSampleDuration((time + lasts).min(end) - start - at)?;
                         writer.WriteSample(track, &sample)?;
                     }
                 }

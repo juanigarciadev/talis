@@ -8,6 +8,7 @@ use std::{
 };
 
 use gpui::{Anchor, AppContext as _, Deferred, Pixels, Point, anchored, deferred, ClickEvent, Context, Div, Empty, Entity, MouseDownEvent, MouseUpEvent, Subscription, FontWeight, MouseButton, ObjectFit, RenderImage, Role, Stateful, StyledImage as _, PathBuilder, Window, canvas, div, img, point, prelude::*, px, rgb, uniform_list};
+use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_component::{
     Sizable as _,
     input::{InputEvent, InputState},
@@ -216,13 +217,16 @@ pub fn over_limit(clips: &[Clip], limit: u64) -> Vec<PathBuf> {
     out
 }
 
-/// Gives the file the name typed, without what a file name cannot hold. Never over another.
-fn rename(path: &Path, typed: &str) -> std::io::Result<PathBuf> {
+/// What was typed as a file name can hold it; `None` if nothing is left.
+pub fn clean_name(typed: &str) -> Option<String> {
     let clean: String = typed.chars().filter(|c| !c.is_control() && !r#"<>:"/\|?*"#.contains(*c)).take(120).collect();
     let clean = clean.trim().trim_end_matches('.').trim();
-    if clean.is_empty() {
-        return Err(std::io::ErrorKind::InvalidInput.into());
-    }
+    (!clean.is_empty()).then(|| clean.to_owned())
+}
+
+/// Gives the file the name typed, without what a file name cannot hold. Never over another.
+fn rename(path: &Path, typed: &str) -> std::io::Result<PathBuf> {
+    let Some(clean) = clean_name(typed) else { return Err(std::io::ErrorKind::InvalidInput.into()) };
     let to = path.with_file_name(format!("{clean}.mp4"));
     // A change of capitals only is the same file.
     if to.exists() && !to.to_string_lossy().eq_ignore_ascii_case(&path.to_string_lossy()) {
@@ -238,7 +242,7 @@ pub fn copy(files: &[PathBuf]) -> windows::core::Result<()> {
 }
 
 /// A clip with the name the program gave it goes without the word in front.
-fn shown_name(name: &str) -> &str {
+pub fn shown_name(name: &str) -> &str {
     name.strip_prefix("Replay ").unwrap_or(name)
 }
 
@@ -299,6 +303,14 @@ impl Motion {
     }
 }
 
+/// What a file weighs: in KB under a megabyte, so that a short cut does not say "0 MB".
+fn weight(bytes: u64) -> String {
+    match bytes {
+        0..999_500 => format!("{:.0} KB", bytes as f64 / 1e3),
+        _ => format!("{:.0} MB", bytes as f64 / 1e6),
+    }
+}
+
 fn length(seconds: u64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
@@ -306,9 +318,8 @@ fn length(seconds: u64) -> String {
 /// Picture and duration of one clip. Call off the window thread.
 #[cfg(not(windows))]
 pub fn read(path: &Path) -> Info {
-    let seconds = export::seconds(path).unwrap_or(0.0);
-    let picture = image_of(export::frame(path, (seconds / 3.0).min(2.0)));
-    Info { picture, seconds: seconds as u64, sources: save::sources(path) }
+    let (seconds, picture) = export::card(path);
+    Info { picture: image_of(picture), seconds: seconds as u64, sources: save::sources(path) }
 }
 
 #[cfg(not(windows))]
@@ -419,7 +430,8 @@ fn filled(icon: Lucide, ink: u32) -> Div {
 
 impl Settings {
     fn action(&self, id: (&'static str, usize), icon: Lucide, label: &'static str, destructive: bool, p: &Palette) -> Stateful<Div> {
-        icon_button(id, icon, label, destructive, p)
+        // Stronger than elsewhere: the card under them is already lit, in nearly the color of an ordinary hover.
+        icon_button(id, icon, label, destructive, &Palette { hover: p.selected, ..*p })
     }
 
     /// Saving what just happened and recording, asked of the program that does both.
@@ -738,7 +750,7 @@ impl Settings {
     fn card(&self, index: usize, clip: &Clip, p: &Palette, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let info = self.library.info.get(&clip.path).cloned().unwrap_or_default();
         let (path, folder) = (clip.path.clone(), clip.path.parent().map(Path::to_path_buf));
-        let size = clip.bytes as f64 / 1e6;
+        let size = weight(clip.bytes);
         let exporting = self.library.exporting.as_ref() == Some(&clip.path);
         // Under the name: the game and the size, or what happened with the copy for Discord.
         let (note, color) = match &self.library.exported {
@@ -746,7 +758,7 @@ impl Settings {
             _ if exporting => (tr("Making the copy…", "Haciendo la copia…").to_owned(), p.accent_text),
             Some((of, true)) if of == &clip.path => (tr("Ready to paste", "Listo para pegar").to_owned(), p.accent_text),
             Some((of, false)) if of == &clip.path => (tr("Could not make the copy", "No se pudo hacer la copia").to_owned(), p.danger),
-            _ => (clip.game.as_ref().map_or_else(|| format!("{size:.0} MB"), |game| format!("{game}, {size:.0} MB")), p.dim),
+            _ => (clip.game.as_ref().map_or_else(|| size.clone(), |game| format!("{game}, {size}")), p.dim),
         };
         // Opening a file that is unfinished, or was left so, only shows an error in the player.
         let writing = clip.writing;
@@ -764,7 +776,8 @@ impl Settings {
             .bg(rgb(p.track))
             .map(|d| match info.picture.clone() {
                 _ if writing => d.child(Spinner::new().with_size(px(28.0)).color(rgb(p.accent_text).into())),
-                Some(picture) => d.child(img(picture).size_full().object_fit(ObjectFit::Cover)),
+                // The box does not clip the corners of what is in it: the picture has to be round itself.
+                Some(picture) => d.child(img(picture).size_full().object_fit(ObjectFit::Cover).rounded(px(theme::round(10.0)))),
                 None => d.child(lucide(Lucide::Film, 28.0).text_color(rgb(p.dim))),
             })
             .when(info.seconds > 0, |d| {
@@ -785,7 +798,7 @@ impl Settings {
         // pixel higher, hence its offset.
         let line = || div().flex_1().min_w_0().h(px(22.0)).px(px(6.0)).rounded(px(5.0)).font_weight(FontWeight::MEDIUM);
         let name = match renaming {
-            Some(input) => line().flex().items_center().bg(rgb(p.hover)).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(talis_shared::controls::field(&input).small().h(px(22.0)).px(px(0.0)).relative().top(px(1.0)).text_size(px(13.5))).into_any_element(),
+            Some(input) => line().flex().items_center().bg(rgb(p.selected)).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(talis_shared::controls::field(&input).small().h(px(22.0)).px(px(0.0)).relative().top(px(1.0)).text_size(px(13.5))).into_any_element(),
             None => line()
                     .line_height(px(22.0))
                     .id(("name", index))
@@ -794,7 +807,7 @@ impl Settings {
                     .truncate()
                     .child(title.clone())
                     .when(!writing, |d| {
-                        let hover = p.hover;
+                        let hover = p.selected;
                         d.hover(move |s| s.bg(rgb(hover))).cursor_pointer().on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                             cx.stop_propagation();
                             if !this.library.picked.choosing(event.modifiers()) {
@@ -818,7 +831,7 @@ impl Settings {
                 let clip = clip.path.clone();
                 let open = self.library.menu.as_ref().is_some_and(|m| m.clip == clip);
                 self.action(("more", index), Lucide::Ellipsis, tr("More", "Más"), false, p)
-                    .when(open, |d| d.bg(rgb(p.field)))
+                    .when(open, |d| d.bg(rgb(p.selected)))
                     // Upwards and to the left of the three dots.
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                         cx.stop_propagation();
@@ -993,7 +1006,10 @@ impl Settings {
         let sweeper = cx.entity().downgrade();
         let mut wash: gpui::Hsla = rgb(p.accent).into();
         wash.a = 0.18;
-        page.child(
+        let scroll = self.library.picked.scroll.clone();
+        // Beside the grid and not inside it: dragging the bar must not start choosing clips.
+        let grid = div().relative().flex().flex_col().flex_1().min_h_0();
+        page.child(grid.child(
             div()
                 .id("grid")
                 .relative()
@@ -1027,12 +1043,21 @@ impl Settings {
                     cx.notify();
                 })),
         )
+        .child(div().absolute().inset_0().child(Scrollbar::vertical(&scroll).mode(ScrollbarMode::Always))))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_small_clip_is_weighed_in_kilobytes() {
+        assert_eq!(weight(144_968), "145 KB");
+        assert_eq!(weight(999_499), "999 KB");
+        assert_eq!(weight(999_500), "1 MB");
+        assert_eq!(weight(16_482_192), "16 MB");
+    }
 
     #[test]
     fn search_takes_words_in_any_order_and_case() {

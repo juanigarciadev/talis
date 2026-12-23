@@ -153,6 +153,13 @@ impl Settings {
             }
             return;
         }
+        // While the name of a copy is asked the keys are the field's (Enter too); Esc leaves the question.
+        if self.library.trim.as_ref().is_some_and(|trim| trim.naming.is_some()) {
+            if key == "escape" {
+                self.close_name(window, cx);
+            }
+            return;
+        }
         // The keys of the grid; a text field being typed in keeps its own.
         let typing = self.library.renaming.is_some() || self.search.focus_handle(cx).is_focused(window);
         if !self.settings && self.library.trim.is_none() && !typing {
@@ -528,7 +535,7 @@ impl Render for Settings {
             .when(memory > installed_mb() * 0.1, |d| d.child(div().text_size(px(12.0)).text_color(rgb(p.danger)).child(tr("That is more than a tenth of this PC's memory.", "Es más de la décima parte de la memoria de esta PC."))));
 
         self.watch_trim(window, cx);
-        let question = self.question(window, &p, cx);
+        let question = self.question(window, &p, cx).or_else(|| self.name_question(window, &p, cx));
         // Side by side with the cost under the second column; or one after the other, with the cost always in view.
         let (first, second_column, pinned) = match wide {
             true => (first, second_column.child(cost.mx_0()), None),

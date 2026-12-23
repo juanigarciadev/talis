@@ -9,11 +9,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use talis_shared::modal::popup;
 use gpui::{
     AnyElement, AppContext as _, Context, Div, DragMoveEvent, Empty, FontWeight, ObjectFit, RenderImage, Role, Stateful, StyledImage as _, Window, div, img,
-    prelude::*, px, relative, rgb,
+    prelude::*, px, relative, rgb, Bounds, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, canvas, point, Entity, Subscription,
 };
-use gpui_component::{Sizable as _, spinner::Spinner};
+use gpui_component::{input::{InputEvent, InputState}, Sizable as _, spinner::Spinner};
 use talis_shared::{
     controls,
     i18n::{tr, trf},
@@ -37,10 +38,21 @@ const GAP: f32 = 20.0;
 /// Width of each handle; they sit outside the selection, so they never cover each other.
 const HANDLE: f32 = 12.0;
 
+/// One picture of the timeline.
+#[cfg(not(windows))]
+fn strip_picture(clip: &std::path::Path, at: f64) -> Option<(u32, u32, Vec<u8>)> {
+    export::still(clip, at, export::STRIP)
+}
+
+#[cfg(windows)]
+fn strip_picture(clip: &std::path::Path, at: f64) -> Option<(u32, u32, Vec<u8>)> {
+    export::frame(clip, at)
+}
+
 /// The size of the video in a window of `width` by `height`: all the room the rest leaves, 16 by 9.
 fn video_size(width: f32, height: f32) -> (f32, f32) {
     // Beside it the panel; above and below, the top of the window, the player bar and the timeline.
-    let across = (width - PANEL - GAP - 40.0).min((height - 210.0) * 16.0 / 9.0).max(320.0).floor();
+    let across = (width - PANEL - GAP - 40.0).min((height - 210.0 - LANE) * 16.0 / 9.0).max(320.0).floor();
     (across, (across * 9.0 / 16.0).floor())
 }
 
@@ -63,12 +75,41 @@ fn open(clip: &Path) -> Option<Player> {
 #[derive(Clone, Copy)]
 struct Handle(bool);
 
-/// The selection after a handle goes to `at`: whole seconds, at least one between them.
-fn moved(from: f32, to: f32, length: f32, end: bool, at: f32) -> (f32, f32) {
-    match end {
-        true => (from, at.round().min(length).max(from + 1.0)),
-        false => (at.round().min(to - 1.0).max(0.0), to),
+/// What the handles move by, and the least there can be between them, in seconds.
+const STEP: f32 = 0.1;
+const SHORTEST: f32 = 0.5;
+
+/// `at` on the nearest step; past the last one, the very end of the clip.
+fn snapped(at: f32, length: f32) -> f32 {
+    if at >= length - STEP / 2.0 {
+        return length;
     }
+    ((at / STEP).round() * STEP).max(0.0)
+}
+
+/// The selection after a handle goes to `at`.
+fn moved(from: f32, to: f32, length: f32, end: bool, at: f32) -> (f32, f32) {
+    let at = snapped(at, length);
+    match end {
+        true => (from, at.max(from + SHORTEST).min(length)),
+        false => (at.min(to - SHORTEST).max(0.0), to),
+    }
+}
+
+/// Under the pictures of the timeline, where the triangle of the position is taken hold of.
+const LANE: f32 = 18.0;
+/// How far the line of the position goes below the pictures, to where the tip of its triangle is.
+const STEM: f32 = 7.0;
+/// A press that moves less than this is a click.
+const CLICK: f32 = 4.0;
+
+/// The button pressed on the timeline.
+#[derive(Clone, Copy)]
+enum Press {
+    /// On the triangle or beside it: the position follows the pointer.
+    Position,
+    /// On the pictures, at this point: a click goes there, and a drag is for the cut.
+    Pictures(Point<Pixels>),
 }
 
 /// The selection itself being dragged, to take it elsewhere as long as it is.
@@ -76,7 +117,7 @@ struct Body;
 
 /// The selection slid to start at `at`, without changing how long it is or leaving the clip.
 fn slid(from: f32, to: f32, length: f32, at: f32) -> (f32, f32) {
-    let from_now = at.round().min(length - (to - from)).max(0.0);
+    let from_now = ((at / STEP).round() * STEP).min(length - (to - from)).max(0.0);
     (from_now, from_now + (to - from))
 }
 
@@ -88,8 +129,16 @@ struct Next {
     since: Instant,
 }
 
+pub struct Naming {
+    input: Entity<InputState>,
+    _entered: Subscription,
+    since: Instant,
+}
+
 pub struct Trim {
     clip: PathBuf,
+    /// While the name of the copy is being asked.
+    pub naming: Option<Naming>,
     length: f32,
     /// The handle moved last: its time shows, and the arrows move it.
     end: bool,
@@ -121,28 +170,44 @@ pub struct Trim {
     failed: bool,
 }
 
+/// The name proposed for the copy.
+fn copy_name(clip: &std::path::Path) -> String {
+    format!("{} ({})", clip.file_stem().unwrap_or_default().to_string_lossy(), tr("edited", "editado"))
+}
+
+/// `1:05.3`.
 fn clock(seconds: f32) -> String {
-    let s = seconds as u32;
-    format!("{}:{:02}", s / 60, s % 60)
+    let tenths = (seconds * 10.0).round() as u32;
+    let s = tenths / 10;
+    format!("{}:{:02}.{}", s / 60, s % 60, tenths % 10)
 }
 
 impl Settings {
     pub fn start_trim(&mut self, clip: PathBuf, seconds: u64, sources: Vec<String>, cx: &mut Context<Self>) {
-        let end = seconds.max(1) as f32;
         self.end_trim(cx);
         forget_previews();
+        let player = open(&clip);
+        // The list has whole seconds; the last fraction of one can be cut too, where the cut is that fine.
+        let exact = player.as_ref().map(Player::duration).filter(|d| *d > 0.0);
+        let end = exact.unwrap_or(seconds.max(1) as f32);
         let keep = vec![true; sources.len()];
-        self.library.trim = Some(Trim { clip: clip.clone(), length: end, from: 0.0, to: end, grab: 0.0, end: false, strip: Vec::new(), player: open(&clip).map(|mut player| {
+        self.library.trim = Some(Trim { clip: clip.clone(), naming: None, length: end, from: 0.0, to: end, grab: 0.0, end: false, strip: Vec::new(), player: player.map(|mut player| {
             if let Some(volume) = self.library.volume {
                 player.set_volume(volume);
             }
             player
         }), sources, heard: levels(&keep, &keep.iter().map(|_| 100).collect::<Vec<_>>()), volume: vec![100; keep.len()], keep, mixed: None, mixing: false, next: None, room: (0, 0), held: None, picture: None, saving: false, failed: false });
         cx.spawn(async move |this, cx| {
-            for i in 0..FRAMES {
-                let from = clip.clone();
-                let at = ((i as f32 + 0.5) * end / FRAMES as f32).floor();
-                let found = cx.background_executor().spawn(async move { image_of(export::frame(&from, f64::from(at))) }).await;
+            // All asked at once and shown in order.
+            let asked: Vec<_> = (0..FRAMES)
+                .map(|i| {
+                    let from = clip.clone();
+                    let at = ((i as f32 + 0.5) * end / FRAMES as f32).floor();
+                    cx.background_executor().spawn(async move { image_of(strip_picture(&from, f64::from(at))) })
+                })
+                .collect();
+            for found in asked {
+                let found = found.await;
                 // Closed, or another clip: the rest is not wanted.
                 let kept = this.update(cx, |this, cx| {
                     let Some(trim) = this.library.trim.as_mut().filter(|t| t.clip == clip) else { return false };
@@ -197,7 +262,7 @@ impl Settings {
     pub fn nudge_trim(&mut self, by: f32, cx: &mut Context<Self>) {
         let Some(trim) = &self.library.trim else { return };
         let (end, at) = (trim.end, if trim.end { trim.to } else { trim.from });
-        self.move_handle(end, at + by, cx);
+        self.move_handle(end, at + by * STEP, cx);
     }
 
     /// Leaves a source out, or brings it back.
@@ -386,6 +451,8 @@ impl Settings {
                 if self.library.trim.as_mut().and_then(|t| t.held.take()) == Some(true) {
                     self.play_trim(cx);
                 }
+                // The time over the strip goes back to the cut.
+                cx.notify();
             }
             Control::Mute | Control::Volume(_) => {
                 let Some(player) = self.library.trim.as_mut().and_then(|t| t.player.as_mut()) else { return };
@@ -402,10 +469,80 @@ impl Settings {
     }
 
     /// Saves a copy with the cut and the sources chosen.
-    fn save_edit(&mut self, cx: &mut Context<Self>) {
+    /// The name proposed comes selected: typing replaces it, and Enter saves.
+    fn ask_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(trim) = self.library.trim.as_ref().filter(|t| !t.saving && !t.mixing && t.changed()) else { return };
+        let proposed = crate::library::shown_name(&copy_name(&trim.clip)).to_owned();
+        let all = 0..proposed.len();
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(proposed));
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.set_selected_range(all, cx);
+        });
+        let entered = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.confirm_name(window, cx);
+            }
+        });
+        if let Some(trim) = &mut self.library.trim {
+            trim.naming = Some(Naming { input, _entered: entered, since: Instant::now() });
+        }
+        cx.notify();
+    }
+
+    /// Leaves the question of the name; false if it was not being asked.
+    pub fn close_name(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.library.trim.as_mut().and_then(|t| t.naming.take()).is_none() {
+            return false;
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+        true
+    }
+
+    fn confirm_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(naming) = self.library.trim.as_ref().and_then(|t| t.naming.as_ref()) else { return };
+        let typed = naming.input.read(cx).value().to_string();
+        self.close_name(window, cx);
+        self.save_edit(&typed, cx);
+    }
+
+    pub fn name_question(&mut self, window: &mut Window, p: &Palette, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        const RISE: f32 = 0.26;
+        let naming = self.library.trim.as_ref()?.naming.as_ref()?;
+        let t = if controls::animated() { (naming.since.elapsed().as_secs_f32() / RISE).min(1.0) } else { 1.0 };
+        if t < 1.0 {
+            window.request_animation_frame();
+        }
+        let field = div()
+            .flex()
+            .items_center()
+            .h(px(34.0))
+            .mt(px(12.0))
+            .rounded(px(theme::round(8.0)))
+            .bg(rgb(p.field))
+            .child(div().flex_1().min_w_0().child(controls::field(&naming.input)));
+        let cancel = pill("cancel-name", tr("Cancel", "Cancelar"), p.field, p.text).cursor_pointer().on_click(cx.listener(|this, _, window, cx| {
+            this.close_name(window, cx);
+        }));
+        let accept = pill("accept-name", tr("Confirm", "Confirmar"), p.accent, p.on_accent).cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.confirm_name(window, cx)));
+        let panel = div()
+            .child(div().text_size(px(17.0)).font_weight(FontWeight::SEMIBOLD).child(tr("Name of the copy", "Nombre de la copia")))
+            .child(field)
+            .child(div().flex().justify_end().gap(px(8.0)).pt(px(14.0)).child(cancel).child(accept));
+        let (veil, panel) = popup("name-veil", 420.0, t, None, p, panel);
+        Some(veil.on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+            this.close_name(window, cx);
+        }))
+        .child(panel))
+    }
+
+    fn save_edit(&mut self, typed: &str, cx: &mut Context<Self>) {
         let Some(trim) = self.library.trim.as_mut().filter(|t| !t.saving && !t.mixing && t.changed()) else { return };
         let Some(folder) = trim.clip.parent() else { return };
-        let name = format!("{} ({})", trim.clip.file_stem().unwrap_or_default().to_string_lossy(), tr("edited", "editado"));
+        // Left as it was shown, which is as in the list: the file keeps its whole name.
+        let whole = copy_name(&trim.clip);
+        let name = crate::library::clean_name(typed).filter(|typed| typed != crate::library::shown_name(&whole)).unwrap_or(whole);
         let to = save::free_name(folder, &name);
         (trim.saving, trim.failed) = (true, false);
         let source = trim.mixed.clone().unwrap_or_else(|| trim.clip.clone());
@@ -455,15 +592,89 @@ impl Settings {
     }
 
     /// The pictures of the clip with the part that stays framed, and a handle at each side.
-    fn timeline(&self, trim: &Trim, width: f32, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn timeline(&self, trim: &Trim, width: f32, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let track = width - 2.0 * HANDLE;
         let (from, to) = (trim.from / trim.length, trim.to / trim.length);
         let shade = || div().absolute().top_0().bottom_0().bg(gpui::black().opacity(0.65));
         let edge = || div().absolute().left(relative(from)).w(relative(to - from)).h(px(3.0)).bg(rgb(p.accent));
-        let at = if trim.end { trim.to } else { trim.from };
-        // Where the player is.
-        let now = trim.player.as_ref().map(|player| div().absolute().top_0().bottom_0().left(relative((player.at() / trim.length).clamp(0.0, 1.0))).ml(px(-1.0)).w(px(2.0)).bg(gpui::white()));
-        let bubble = div().absolute().top(px(-26.0)).left(relative(at / trim.length)).ml(px(-22.0)).w(px(44.0)).flex().justify_center().child(
+        let press = window.use_keyed_state("timeline-press", cx, |_, _| None::<Press>);
+        let position = trim.player.as_ref().map(|player| (player.at() / trim.length).clamp(0.0, 1.0));
+        // The time over the strip: of the edge of the cut last moved, or of the position while it is held.
+        let at = match (*press.read(cx), position) {
+            (Some(Press::Position), Some(share)) => share * trim.length,
+            _ if trim.end => trim.to,
+            _ => trim.from,
+        };
+        // Where the player is, with a triangle under it to take it elsewhere.
+        // The same colour as the triangle: below the pictures a white line would be lost on a light window.
+        let ink_of_line = rgb(p.text);
+        let now = position.map(|share| div().absolute().top_0().bottom(px(-STEM)).left(relative(share)).ml(px(-1.0)).w(px(2.0)).bg(ink_of_line));
+        let ink = p.text;
+        let triangle = position.map(|share| {
+            let drawing = canvas(
+                |_, _, _| (),
+                move |bounds: Bounds<Pixels>, _, window, _| {
+                    let mut path = PathBuilder::fill();
+                    path.move_to(bounds.origin + point(px(7.0), px(0.0)));
+                    path.line_to(bounds.origin + point(px(14.0), px(10.0)));
+                    path.line_to(bounds.origin + point(px(0.0), px(10.0)));
+                    path.close();
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, rgb(ink));
+                    }
+                },
+            )
+            .size_full();
+            div().absolute().top(px(52.0 + STEM - 1.0)).left(relative(share)).ml(px(-7.0)).w(px(14.0)).h(px(10.0)).child(drawing)
+        });
+        // The press, the move and the release are of the window: it is held also with the pointer off the strip.
+        let view = cx.entity().downgrade();
+        let taken = press.clone();
+        let listen = canvas(
+            |_, _, _| (),
+            move |bounds: Bounds<Pixels>, _, window, _| {
+                let share = move |at: Point<Pixels>| (f32::from(at.x - bounds.origin.x) / f32::from(bounds.size.width)).clamp(0.0, 1.0);
+                let (down, held) = (view.clone(), taken.clone());
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Bubble || event.button != MouseButton::Left || !bounds.contains(&event.position) {
+                        return;
+                    }
+                    let lane = event.position.y - bounds.origin.y > px(52.0);
+                    held.update(cx, |press, _| *press = Some(if lane { Press::Position } else { Press::Pictures(event.position) }));
+                    if lane {
+                        let _ = down.update(cx, |this, cx| this.control(Control::Seek(share(event.position)), cx));
+                    }
+                });
+                let (drag, held) = (view.clone(), taken.clone());
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble && event.dragging() && matches!(*held.read(cx), Some(Press::Position)) {
+                        let _ = drag.update(cx, |this, cx| this.control(Control::Seek(share(event.position)), cx));
+                    }
+                });
+                let (up, held) = (view.clone(), taken.clone());
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Bubble {
+                        return;
+                    }
+                    match held.update(cx, |press, _| press.take()) {
+                        Some(Press::Position) => {}
+                        Some(Press::Pictures(from)) if (event.position.x - from.x).abs() < px(CLICK) && (event.position.y - from.y).abs() < px(CLICK) => {
+                            let _ = up.update(cx, |this, cx| this.control(Control::Seek(share(event.position)), cx));
+                        }
+                        _ => return,
+                    }
+                    // As after the bar of the player: what was playing goes on.
+                    let _ = up.update(cx, |this, cx| this.control(Control::LetGo, cx));
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .w_full()
+        .h(px(52.0 + LANE));
+        let lane = div().absolute().top(px(52.0)).left_0().w_full().h(px(LANE)).cursor_pointer();
+        let bubble = div().absolute().top(px(-26.0)).left(relative(at / trim.length)).ml(px(-28.0)).w(px(56.0)).flex().justify_center().child(
             div().px(px(6.0)).py(px(2.0)).rounded(px(5.0)).bg(rgb(p.accent)).text_color(rgb(p.on_accent)).text_size(px(12.0)).child(clock(at)),
         );
         let strip = div()
@@ -502,6 +713,7 @@ impl Settings {
             .w(px(track))
             .h(px(52.0))
             .mt(px(18.0))
+            .mb(px(LANE))
             .child(strip)
             .child(shade().left_0().w(relative(from)))
             .child(shade().left(relative(to)).right_0())
@@ -511,6 +723,9 @@ impl Settings {
             .child(self.handle(trim, false, p))
             .child(self.handle(trim, true, p))
             .children(now)
+            .children(triangle)
+            .child(lane)
+            .child(listen)
             .child(bubble)
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Handle>, _, cx| {
                 let Handle(end) = *event.drag(cx);
@@ -587,7 +802,7 @@ impl Settings {
                 pill("save-edit", save, if ready { p.accent } else { p.field }, if ready { p.on_accent } else { p.dim })
                     .flex_none()
                     .justify_center()
-                    .when(ready, |d| d.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.save_edit(cx)))),
+                    .when(ready, |d| d.cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.ask_name(window, cx)))),
             )
             .child(pill("cancel-edit", tr("Cancel", "Cancelar"), p.field, p.text).flex_none().justify_center().cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
                 this.end_trim(cx);
@@ -627,7 +842,7 @@ impl Settings {
                 let shown = trim.player.as_ref().map_or_else(player::Shown::default, Player::shown);
                 player::bar(player::Shown { length: trim.length, ..shown }, width, p, window, cx, Self::control)
             })
-            .child(self.timeline(trim, width, p, cx));
+            .child(self.timeline(trim, width, p, window, cx));
         // As tall as the video, its bar and the timeline together; never too short for the three sounds, while the window has it.
         let tall = (height + 130.0).max(PANEL_TALL).min(f32::from(viewport.height) - 70.0);
         let panel = self.panel(trim, tall, p, window, cx);
@@ -657,18 +872,20 @@ mod tests {
     }
 
     #[test]
-    fn the_handles_never_cross_or_leave_the_clip() {
-        assert_eq!(moved(0.0, 30.0, 30.0, false, 6.4), (6.0, 30.0));
-        assert_eq!(moved(0.0, 20.0, 30.0, false, 25.0), (19.0, 20.0));
-        assert_eq!(moved(6.0, 20.0, 30.0, true, 2.0), (6.0, 7.0));
-        assert_eq!(moved(6.0, 20.0, 30.0, true, 99.0), (6.0, 30.0));
-        assert_eq!(moved(6.0, 20.0, 30.0, false, -5.0), (0.0, 20.0));
+    fn the_handles_go_by_tenths_and_reach_the_very_end() {
+        let near = |(a, b): (f32, f32), (c, d): (f32, f32)| (a - c).abs() < 0.001 && (b - d).abs() < 0.001;
+        assert!(near(moved(0.0, 5.4, 5.4, false, 0.64), (0.6, 5.4)));
+        assert!(near(moved(0.0, 3.0, 5.4, true, 5.38), (0.0, 5.4)));
+        assert!(near(moved(0.0, 2.0, 5.4, false, 4.0), (1.5, 2.0)));
+        assert!(near(moved(1.0, 4.0, 5.4, true, 0.0), (1.0, 1.5)));
     }
 
     #[test]
-    fn the_selection_slides_as_long_as_it_is_and_stays_inside() {
-        assert_eq!(slid(6.0, 10.0, 30.0, 12.4), (12.0, 16.0));
-        assert_eq!(slid(6.0, 10.0, 30.0, 99.0), (26.0, 30.0));
-        assert_eq!(slid(6.0, 10.0, 30.0, -3.0), (0.0, 4.0));
+    fn the_selection_slides_by_tenths_and_stays_inside() {
+        let near = |(a, b): (f32, f32), (c, d): (f32, f32)| (a - c).abs() < 0.001 && (b - d).abs() < 0.001;
+        assert!(near(slid(2.0, 6.0, 20.0, 12.42), (12.4, 16.4)));
+        assert!(near(slid(2.0, 6.0, 20.0, 19.0), (16.0, 20.0)));
+        assert!(near(slid(2.0, 6.0, 20.0, -3.0), (0.0, 4.0)));
     }
+
 }

@@ -8,9 +8,6 @@ use std::{
 
 use crate::{mark, save};
 
-/// How wide the pictures of the editor's strip and preview are.
-pub const PREVIEW: u32 = 560;
-
 fn run(args: &mut Command, out: &Path) -> Result<(), String> {
     let done = args.stdin(Stdio::null()).output().map_err(|e| format!("ffmpeg: {e}"))?;
     if done.status.success() {
@@ -49,13 +46,32 @@ pub fn remix(clip: &Path, levels: &[u32], to: &Path) -> Result<(), String> {
     run(&mut command, to)
 }
 
-/// Writes to `out` the part between `from` and `to` seconds, nothing compressed again: it starts at the whole
-/// picture at or before `from`.
+/// Writes to `out` the part between `from` and `to` seconds. From the start of the clip nothing is compressed again;
+/// cut further in, the picture is, because a copy could only begin at a whole one, up to two seconds earlier.
 pub fn trim(clip: &Path, from: f64, to: f64, out: &Path) -> Result<(), String> {
     let mut command = ffmpeg();
+    let exact = (from > 0.05).then(|| encoder(codec(clip))).flatten();
+    if let Some((card, _)) = &exact {
+        command.args(["-vaapi_device", card]);
+    }
     command.args(["-ss", &format!("{from:.3}"), "-to", &format!("{to:.3}"), "-i"]).arg(clip);
-    command.args(["-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero"]).arg(out);
-    run(&mut command, out)?;
+    match &exact {
+        None => {
+            command.args(["-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero"]);
+        }
+        Some((_, codec)) => {
+            // A little above what the clip has, so that it does not look worse.
+            let rate = (video_rate(clip).unwrap_or(12_000_000) * 5 / 4).to_string();
+            // Some cards write 1080 lines of AV1 as 1082: cut again from that, the padding would pile up.
+            let lines = if *codec == "av1_vaapi" && video_value(clip, "stream=height").as_deref() == Some("1082") { "crop=iw:1080:0:0," } else { "" };
+            command.args(["-map", "0", "-vf", &format!("{lines}format=nv12,hwupload"), "-c:v", codec, "-rc_mode", "VBR", "-b:v", &rate, "-maxrate", &rate, "-c:a", "aac", "-b:a", "192k"]);
+        }
+    }
+    // Under another name until it is whole: the list would read half a file and keep what it saw.
+    let part = out.with_extension("part");
+    command.args(["-f", "mp4"]).arg(&part);
+    run(&mut command, &part)?;
+    std::fs::rename(&part, out).map_err(|e| e.to_string())?;
     // The sources stay apart in the copy too.
     let apart = mark::sources(clip);
     if !apart.is_empty() {
@@ -65,14 +81,65 @@ pub fn trim(clip: &Path, from: f64, to: f64, out: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The picture at `at` seconds, BGRA, [`PREVIEW`] wide.
-pub fn frame(clip: &Path, at: f64) -> Option<(u32, u32, Vec<u8>)> {
+/// How wide the pictures of the cards are.
+pub const CARD: u32 = 384;
+/// How wide the pictures along the timeline are.
+pub const STRIP: u32 = 160;
+
+/// The whole picture at or before `at` seconds, BGRA, `width` wide: nothing between two of them is decoded, which
+/// is several times faster than the exact moment and enough for a thumbnail.
+pub fn still(clip: &Path, at: f64, width: u32) -> Option<(u32, u32, Vec<u8>)> {
+    // Near the end there may be none from there on: then from a little before.
+    [0.0, 1.0, 2.0, 4.0].into_iter().find_map(|back| whole_picture(clip, (at - back).max(0.0), width))
+}
+
+fn whole_picture(clip: &Path, at: f64, width: u32) -> Option<(u32, u32, Vec<u8>)> {
     let mut command = ffmpeg();
-    command.args(["-ss", &format!("{at:.3}"), "-i"]).arg(clip);
-    command.args(["-frames:v", "1", "-vf", &format!("scale={PREVIEW}:-2"), "-f", "rawvideo", "-pix_fmt", "bgra", "-"]);
+    command.args(["-threads", "1", "-skip_frame", "nokey", "-noaccurate_seek", "-ss", &format!("{at:.3}"), "-i"]).arg(clip);
+    command.args(["-an", "-frames:v", "1", "-vf", &format!("scale={width}:-2"), "-f", "rawvideo", "-pix_fmt", "bgra", "-"]);
     let pixels = command.output().ok()?.stdout;
-    let height = pixels.len() as u32 / (PREVIEW * 4);
-    (height > 0).then_some((PREVIEW, height, pixels))
+    let height = pixels.len() as u32 / (width * 4);
+    (height > 0).then_some((width, height, pixels))
+}
+
+/// The length and the picture of a clip, read once and kept in the cache folder until the file changes.
+pub fn card(clip: &Path) -> (f64, Option<(u32, u32, Vec<u8>)>) {
+    let kept = cached(clip);
+    if let Some(found) = kept.as_ref().and_then(|file| std::fs::read(file).ok()).and_then(unpack) {
+        return found;
+    }
+    let long = seconds(clip).unwrap_or(0.0);
+    let picture = still(clip, (long / 3.0).min(2.0), CARD);
+    if let (Some(file), Some((width, height, pixels))) = (kept, &picture) {
+        let mut bytes = [long.to_le_bytes().as_slice(), &width.to_le_bytes(), &height.to_le_bytes()].concat();
+        bytes.extend_from_slice(pixels);
+        // Whole or not at all: another window may be reading it.
+        let part = file.with_extension(format!("part{}", std::process::id()));
+        if std::fs::write(&part, bytes).is_ok() {
+            let _ = std::fs::rename(part, file);
+        }
+    }
+    (long, picture)
+}
+
+fn unpack(mut bytes: Vec<u8>) -> Option<(f64, Option<(u32, u32, Vec<u8>)>)> {
+    let long = f64::from_le_bytes(bytes.get(..8)?.try_into().ok()?);
+    let width = u32::from_le_bytes(bytes.get(8..12)?.try_into().ok()?);
+    let height = u32::from_le_bytes(bytes.get(12..16)?.try_into().ok()?);
+    bytes.drain(..16);
+    (bytes.len() == width as usize * height as usize * 4).then_some((long, Some((width, height, bytes))))
+}
+
+/// Where the picture of `clip` is kept: the name says which file, of what size and date.
+fn cached(clip: &Path) -> Option<PathBuf> {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+    let data = std::fs::metadata(clip).ok()?;
+    let mut hash = DefaultHasher::new();
+    (clip, data.len(), data.modified().ok()?).hash(&mut hash);
+    let base = std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| Some(std::env::home_dir()?.join(".cache")))?;
+    let folder = base.join("talis-replay/pictures");
+    std::fs::create_dir_all(&folder).ok()?;
+    Some(folder.join(format!("{:016x}", hash.finish())))
 }
 
 /// Video bits a second, height and frames a second that fit `seconds` into `bytes`.
@@ -87,10 +154,29 @@ pub fn plan(seconds: f64, bytes: u64) -> (u32, u32, u32) {
     (video, height, if video >= 5_000_000 { 60 } else { 30 })
 }
 
-/// The graphics card that encodes, and with which of ffmpeg's encoders.
-fn encoder() -> Option<(String, &'static str)> {
+/// What `ffprobe` says of one value of the video.
+fn video_value(clip: &Path, entry: &str) -> Option<String> {
+    let out = Command::new("ffprobe").args(["-v", "error", "-select_streams", "v:0", "-show_entries", entry, "-of", "csv=p=0"]).arg(clip).output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+fn codec(clip: &Path) -> &'static str {
+    match video_value(clip, "stream=codec_name").as_deref() {
+        Some("av1") => "av1_vaapi",
+        _ => "h264_vaapi",
+    }
+}
+
+fn video_rate(clip: &Path) -> Option<u64> {
+    video_value(clip, "stream=bit_rate")?.parse().ok()
+}
+
+/// The graphics card that encodes, and with which of ffmpeg's encoders: `wanted` if one can.
+fn encoder(wanted: &str) -> Option<(String, &'static str)> {
     let cards: Vec<String> = std::fs::read_dir("/dev/dri").ok()?.flatten().map(|e| e.path().display().to_string()).filter(|p| p.contains("renderD")).collect();
-    ["h264_vaapi", "av1_vaapi"].into_iter().find_map(|codec| {
+    let mut codecs = ["h264_vaapi", "av1_vaapi"];
+    codecs.sort_by_key(|codec| *codec != wanted);
+    codecs.into_iter().find_map(|codec| {
         cards.iter().find(|card| {
             let mut test = ffmpeg();
             test.args(["-vaapi_device", card, "-f", "lavfi", "-i", "color=s=640x480:d=0.1", "-vf", "format=nv12,hwupload", "-c:v", codec, "-f", "null", "-"]);
@@ -111,7 +197,7 @@ pub fn fit(clip: &Path, limit_mb: u32) -> Result<PathBuf, String> {
     let name = format!("{} (Discord)", clip.file_stem().unwrap_or_default().to_string_lossy());
     let to = save::free_name(folder, &name);
     let long = seconds(clip).ok_or("the length of the clip could not be read")?;
-    let (card, codec) = encoder().ok_or("this computer has no video encoder ffmpeg can use")?;
+    let (card, codec) = encoder("h264_vaapi").ok_or("this computer has no video encoder ffmpeg can use")?;
     let mut aim = limit;
     // Encoders aim at a rate without promising it: once more, lower, if it came out too big.
     for _ in 0..2 {
@@ -158,7 +244,7 @@ mod tests {
         let clip = folder.join("test-clip.mp4");
         let sources = mark::sources(&clip);
         assert!(!sources.is_empty());
-        let (width, height, pixels) = frame(&clip, 2.0).unwrap();
+        let (width, height, pixels) = still(&clip, 2.0, STRIP).unwrap();
         assert_eq!(pixels.len(), (width * height * 4) as usize);
         let cut = folder.join("cut.mp4");
         trim(&clip, 2.0, 5.0, &cut).unwrap();
