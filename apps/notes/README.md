@@ -1,6 +1,6 @@
 # Talis Notes
 
-Notes in markdown or plain text. **[Download](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/TalisNotes-Setup.exe)** for Windows. Part of the [Talis suite](../../README.md).
+Notes in markdown or plain text. **[Download](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.2/TalisNotes-Setup.exe)** for Windows. Part of the [Talis suite](../../README.md).
 
 <p align="center"><img alt="The first screen: search, tags and the recent notes" src="docs/home.png" width="600"></p>
 
