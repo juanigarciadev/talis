@@ -1,5 +1,16 @@
 # Talis Notes
 
+## 0.1.2
+
+### Features
+
+- The installer asks whether to put an icon in the tray (off unless chosen), and it can be changed later.
+
+### Fixes
+
+- Security: an update is only installed if its signature names that version, so an older release cannot be passed off
+  as a new one.
+
 ## 0.1.1
 
 ### Features

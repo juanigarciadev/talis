@@ -2,6 +2,8 @@
 
 Notes in markdown or plain text. **[Download](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/TalisNotes-Setup.exe)** for Windows. Part of the [Talis suite](../../README.md).
 
+<p align="center"><img alt="The first screen: search, tags and the recent notes" src="docs/home.png" width="600"></p>
+
 ## What it does
 
 - A first screen with the pinned and the last written notes, search in names and contents, `#tags` and today's note.
@@ -14,10 +16,10 @@ Notes in markdown or plain text. **[Download](https://github.com/juanigarciadev/
 
 ## Settings
 
-The gear on the first screen opens **Settings**: the installer's option (offering Talis Notes in "Open with" for notes)
-is a switch there, applied at once. There is no need to run the installer again.
+The gear on the first screen opens **Settings**: the installer's options (offering Talis Notes in "Open with" for notes,
+and **Icon in the tray**, off unless chosen) are switches there, applied at once. There is no need to run the installer again.
 
-## Linux (in progress)
+## Linux
 
 It runs on **KDE Plasma with Wayland**, the only desktop it has been tried on. `talis-notes --setup` installs it for the
 current user (desktop entry and icon), it opens as a single window, and `talis-notes --settings` opens the same
