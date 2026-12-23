@@ -30,6 +30,8 @@ mod shellmenu;
 #[cfg(not(windows))]
 #[path = "shellmenu_linux.rs"]
 mod shellmenu;
+#[cfg(not(windows))]
+mod new_file;
 #[cfg(windows)]
 mod system;
 #[cfg(not(windows))]
@@ -530,6 +532,9 @@ enum Action {
     Rename,
     Delete,
     NewFolder,
+    /// A new file of this kind in the folder in view.
+    #[cfg(not(windows))]
+    NewFile(new_file::Kind),
     SortBy(Sort),
     SelectAll,
     EditAddress,
@@ -986,6 +991,19 @@ fn user_dirs() -> &'static str {
         let base = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| Some(std::env::home_dir()?.join(".config")));
         base.and_then(|base| fs::read_to_string(base.join("user-dirs.dirs")).ok()).unwrap_or_default()
     })
+}
+
+/// The files of the user's "Templates" folder, which "New" offers, by name.
+#[cfg(not(windows))]
+fn templates() -> Vec<PathBuf> {
+    let home = std::env::home_dir().unwrap_or_default();
+    let Some(folder) = user_dir(user_dirs(), "Templates", &home) else { return Vec::new() };
+    let mut found: Vec<PathBuf> = fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    // The hidden ones and the ".desktop" notes of KDE are not documents to copy.
+    found.retain(|p| p.is_file() && !title(p).starts_with('.') && p.extension().is_none_or(|e| e != "desktop"));
+    found.sort();
+    found.truncate(20);
+    found
 }
 
 /// The folder that text gives to "Downloads", "Pictures"... `None` if it names none (or the home, which means none).
@@ -1500,7 +1518,17 @@ impl App {
         self.active ^= 1;
     }
 
-    /// Something just created by Windows (the "New ▸"): shown, selected and its name asked.
+    /// The "New" of Linux: the file is made with a name that is free, and renaming opens on it.
+    #[cfg(not(windows))]
+    fn new_file(&mut self, kind: new_file::Kind) {
+        let path = ops::free_name(&self.dir(), &kind.file_name(), false);
+        match kind.create(&path) {
+            Ok(()) => self.rename_new(path),
+            Err(e) => self.report(Err(e)),
+        }
+    }
+
+    /// Something just created by the "New" menu: shown, selected and its name asked.
     fn rename_new(&mut self, path: PathBuf) {
         if path.parent() != Some(self.dir().as_path()) {
             return; // the folder changed meanwhile
@@ -2207,6 +2235,8 @@ impl App {
             | Action::Convert(_)
             | Action::Tag(_)
             | Action::RunCommand(_) => false,
+            #[cfg(not(windows))]
+            Action::NewFile(_) => false,
             _ => true,
         }
     }
@@ -2237,6 +2267,10 @@ impl App {
                 | Action::DeepSearch
         );
         if changes && self.read_only(&self.dir()) {
+            return;
+        }
+        #[cfg(not(windows))]
+        if matches!(action, Action::NewFile(_)) && self.read_only(&self.dir()) {
             return;
         }
         match action {
@@ -2709,6 +2743,8 @@ impl App {
                 let free = ops::free_name(&self.dir(), tr("New folder", "Nueva carpeta"), true);
                 self.dialog = Some(Dialog::NewFolder(title(&free)));
             }
+            #[cfg(not(windows))]
+            Action::NewFile(kind) => self.new_file(kind),
             Action::SortBy(by) => {
                 self.sort = (by, self.sort.0 != by || !self.sort.1);
                 self.sort_entries();

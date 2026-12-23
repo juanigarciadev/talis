@@ -580,6 +580,7 @@ fn shell_item(view: &WeakEntity<Explorer>, label: &str, enabled: bool, id: u32, 
 const IMAGE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>"#;
 const ARCHIVE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>"#;
 const GROUP_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg>"#;
+const NEW_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>"#;
 const TAG_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg>"#;
 
 /// Every row of the menus is this high, with or without an icon, with or without a submenu.
@@ -730,6 +731,39 @@ enum MenuPart {
     More(WeakEntity<Explorer>),
     /// Windows entries placed directly in the menu (the "New ▸" of the background).
     Shell(Vec<shellmenu::Entry>),
+}
+
+/// What "New" offers on Linux, in groups; on Windows that list is the system's.
+#[cfg(not(windows))]
+fn new_parts() -> Vec<MenuPart> {
+    use crate::new_file::Kind;
+    let entry = |icon, label: String, action| MenuPart::Entry(icon, label.into(), SharedString::default(), action, None);
+    let file = |icon, kind: Kind| entry(icon, kind.label(), Action::NewFile(kind));
+    let mut parts = vec![entry(Lucide::FolderPlus, tr("Folder", "Carpeta").to_owned(), Action::NewFolder), vault_part(), MenuPart::Separator];
+    parts.extend([file(Lucide::FileText, Kind::Text), file(Lucide::FileText, Kind::Markdown)]);
+    if crate::new_file::has_office() {
+        parts.extend([file(Lucide::FileText, Kind::Writer), file(Lucide::Sheet, Kind::Sheet), file(Lucide::Presentation, Kind::Slides)]);
+    }
+    parts.extend([MenuPart::Separator, file(Lucide::SquareTerminal, Kind::Shell), file(Lucide::FileCode, Kind::Python), file(Lucide::Globe, Kind::Html)]);
+    let templates = crate::templates();
+    if !templates.is_empty() {
+        parts.push(MenuPart::Separator);
+        parts.extend(templates.into_iter().map(|template| file(Lucide::File, Kind::Copy(template))));
+    }
+    parts
+}
+
+fn vault_part() -> MenuPart {
+    MenuPart::Entry(Lucide::Lock, tr("New vault", "Nueva bóveda").into(), SharedString::default(), Action::NewVault, None)
+}
+
+/// Is "New vault" already in one of these rows or in their submenus?
+fn has_vault(parts: &[MenuPart]) -> bool {
+    parts.iter().any(|part| match part {
+        MenuPart::Entry(_, _, _, Action::NewVault, _) => true,
+        MenuPart::Group(_, _, inner) => has_vault(inner),
+        _ => false,
+    })
 }
 
 /// Right click on a drive: our own (open and pin) and below what Windows offers for it.
@@ -1846,8 +1880,11 @@ impl Explorer {
             let windows = parts.iter().position(|p| matches!(p, MenuPart::Windows(_) | MenuPart::More(_)));
             parts.insert(windows.unwrap_or(parts.len()), MenuPart::Group(tr("Group by", "Agrupar por").into(), Some(GROUP_ICON), groups));
         }
+        // Without a "New" in the menu (taken out in the settings) the vault keeps its own row.
         if path.is_none() && !is_virtual(&self.app.dir()) && zips::split(&self.app.dir()).is_none() {
-            parts.push(entry(Lucide::Lock, tr("New vault", "Nueva bóveda"), Action::NewVault));
+            if !has_vault(&parts) {
+                parts.push(vault_part());
+            }
             parts.push(entry(Lucide::Files, tr("Find duplicates", "Buscar duplicados"), Action::FindDuplicates(self.app.dir())));
         }
         // Only when everything selected is images.
@@ -1892,7 +1929,20 @@ impl Explorer {
                     }
                 }
                 config::Slot::New => {
-                    if !self.app.shell_new_items.is_empty() {
+                    #[cfg(not(windows))]
+                    if !is_virtual(&self.app.dir()) && zips::split(&self.app.dir()).is_none() && crate::vaults::split(&self.app.dir()).is_none() {
+                        parts.push(MenuPart::Group(tr("New", "Nuevo").into(), Some(NEW_ICON), new_parts()));
+                    }
+                    // Windows' own "New ▸", with the vault second, right under "Folder": at the end it would be lost.
+                    if let Some((label, items)) = self.app.shell_new_items.iter().find_map(|item| match item {
+                        shellmenu::Entry::Submenu { label, items, .. } => Some((label, items)),
+                        _ => None,
+                    }) {
+                        let folder = items.iter().position(|item| matches!(item, shellmenu::Entry::Command { .. })).map_or(0, |at| at + 1);
+                        let (first, rest) = items.split_at(folder);
+                        let inner = vec![MenuPart::Shell(first.to_vec()), vault_part(), MenuPart::Shell(rest.to_vec())];
+                        parts.push(MenuPart::Group(label.clone().into(), Some(NEW_ICON), inner));
+                    } else if !self.app.shell_new_items.is_empty() {
                         parts.push(MenuPart::Shell(self.app.shell_new_items.clone()));
                     }
                 }

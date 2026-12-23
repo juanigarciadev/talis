@@ -232,6 +232,10 @@ impl App {
 
     /// Whether an action makes sense inside a vault; the rest need a real file on the disk.
     pub fn allowed_in_vault(&mut self, action: &Action) -> bool {
+        #[cfg(not(windows))]
+        if matches!(action, Action::NewFile(_)) {
+            return false;
+        }
         if let Some((root, _)) = split(&self.dir())
             && let Some(open) = self.vaults.get_mut(&root)
         {
