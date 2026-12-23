@@ -112,8 +112,8 @@ cargo test --release
 A release has one version and one tag for both systems.
 
 1. Set the version in `apps/<program>/Cargo.toml`, write its `## <version>` section in `CHANGELOG.md` and commit.
-2. From Linux, `./publish-linux.sh files 0.4.2` builds both systems, packages them, signs every file and publishes
-   the release. `APPIMAGETOOL` must point at `appimagetool`.
+2. From Linux, `./publish-linux.sh files 0.4.2` builds both systems, packages them, signs what the updater
+   downloads and publishes the release. `APPIMAGETOOL` must point at `appimagetool`.
 3. `./publish.sh` does it from Windows, for Windows only.
 
 Each signature names its file and its version (`talis-sign sign <version> <file>...`), and the programs reject an

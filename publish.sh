@@ -39,11 +39,10 @@ git diff --cached --quiet || git commit -m "$name $version"
 git tag "$app-v$version"
 git push origin main "$app-v$version"
 cp "target/release/talis-$app.exe" "target/release/$setup"
-# The signature is what the programs check before installing an update; the .sha256 is for people.
+# The signature is what the programs check before installing an update.
 TALIS_SIGNING_KEY="$key" target/release/talis-sign.exe sign "$version" "target/release/$setup"
 # The hash people compare their download with: see "Checking your installer" in the README.
 hash=$(sha256sum "target/release/$setup" | cut -d' ' -f1)
-echo "$hash  $setup" > "target/release/$setup.sha256"
 notes="$changes
 
 SHA-256 of $setup: \`$hash\`"
@@ -70,7 +69,7 @@ latest=false
 [ -z "$previous" ] || notes="$notes
 
 **Full Changelog**: https://github.com/juanigarciadev/talis/compare/$previous...$app-v$version"
-gh release create "$app-v$version" "target/release/$setup" "target/release/$setup.minisig" "target/release/$setup.sha256" --title "$name $version" --latest="$latest" --notes "$notes"
+gh release create "$app-v$version" "target/release/$setup" "target/release/$setup.minisig" --title "$name $version" --latest="$latest" --notes "$notes"
 # The "VirusTotal" entry under Deployments in the repository's page, linking to this scan.
 case "$notes" in
     *virustotal.com/gui/file/*)

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Publishes a version of one program from Linux, for Windows and Linux together: ./publish-linux.sh files 0.4.0
 # The version must already be in apps/<app>/Cargo.toml and its CHANGELOG.md, committed. It builds both systems, makes
-# the Linux packages (package-linux.py) and the portable .zip of Windows, signs every file, tags and creates the
+# the Linux packages (package-linux.py) and the portable .zip of Windows, signs what the updater downloads, tags and creates the
 # GitHub release. (publish.sh does the same from Windows, without the Linux part.)
 # With PRERELEASE=1 it is published to be tried first: the updater of the programs passes it by and the READMEs keep
 # pointing at the one before. `gh release edit <app>-v<version> --prerelease=false` makes it the version for all.
@@ -55,7 +55,9 @@ if [ -z "${PRERELEASE:-}" ]; then
     git diff --cached --quiet || git commit -q -m "$name $version"
 fi
 
-TALIS_SIGNING_KEY="$key" target/release/talis-sign sign "$version" "$dist"/*
+# Signed: the two files the programs download to update themselves. A signature or a hash file for each of the others
+# would triple the list of downloads; GitHub shows the SHA-256 of every file next to it.
+TALIS_SIGNING_KEY="$key" target/release/talis-sign sign "$version" "$dist/$setup" "$dist/$stem-linux-x86_64"
 notes="$changes
 
 | File | For |
@@ -70,7 +72,6 @@ SHA-256:
 \`\`\`
 $(cd "$dist" && sha256sum --  $setup $portable $stem-linux-x86_64 $stem-$version-linux-x86_64.tar.gz *_amd64.deb *.rpm *.AppImage)
 \`\`\`"
-(cd "$dist" && for f in $setup $portable $stem-linux-x86_64 $stem-$version-linux-x86_64.tar.gz *_amd64.deb *.rpm *.AppImage; do sha256sum -- "$f" > "$f.sha256"; done)
 [ -z "$previous" ] || notes="$notes
 
 **Full Changelog**: https://github.com/juanigarciadev/talis/compare/$previous...$app-v$version"
