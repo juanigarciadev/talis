@@ -2,7 +2,10 @@
 //! owner of the key and not just that it arrived whole.
 //!
 //!   talis-sign keygen          makes the key pair (once) and prints the public key to put in `shared/src/update.rs`
-//!   talis-sign sign <file>...  writes `<file>.minisig` next to each file
+//!   talis-sign sign <version> <file>...  writes `<file>.minisig` next to each file
+//!
+//! The version goes inside the signature, and the programs only install a download whose signature names the version
+//! it is offered as: give the one of the release (`0.4.2`).
 //!
 //! The secret key lives outside the repository, in `%USERPROFILE%\.talis\signing.key` (or where `TALIS_SIGNING_KEY`
 //! says). Whoever has that file can publish updates that every installation will trust: keep a copy somewhere safe
@@ -39,16 +42,22 @@ fn run() -> Result<(), String> {
             let path = key_path();
             let text = fs::read_to_string(&path).map_err(|e| format!("cannot read the signing key {}: {e}", path.display()))?;
             let secret = minisign::SecretKeyBox::from_string(&text).and_then(|b| b.into_unencrypted_secret_key()).map_err(|e| e.to_string())?;
-            for file in &args[1..] {
+            let usage = || "usage: talis-sign sign <version> <file>...".to_owned();
+            let version = args.get(1).ok_or_else(usage)?;
+            // A file name here would sign the rest without their version.
+            if version.split('.').count() != 3 || !version.split('.').all(|n| n.parse::<u64>().is_ok()) || args.len() < 3 {
+                return Err(usage());
+            }
+            for file in &args[2..] {
                 let data = fs::File::open(file).map_err(|e| format!("{file}: {e}"))?;
                 let name = std::path::Path::new(file).file_name().and_then(|n| n.to_str()).unwrap_or(file);
-                let signature = minisign::sign(None, &secret, data, Some(&format!("file:{name}")), Some("Talis release")).map_err(|e| e.to_string())?;
+                let signature = minisign::sign(None, &secret, data, Some(&format!("file:{name} version:{version}")), Some("Talis release")).map_err(|e| e.to_string())?;
                 fs::write(format!("{file}.minisig"), signature.to_string()).map_err(|e| e.to_string())?;
                 println!("signed {file}");
             }
             Ok(())
         }
-        _ => Err("usage: talis-sign keygen | talis-sign sign <file>...".into()),
+        _ => Err("usage: talis-sign keygen | talis-sign sign <version> <file>...".into()),
     }
 }
 

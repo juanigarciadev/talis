@@ -50,7 +50,7 @@ sed -i -E -e "s#(releases/download/$app-v[0-9.]+/($stem-|$slug[-_]))[0-9]+\.[0-9
 git add README.md README.es.md "apps/$app/README.md"
 git diff --cached --quiet || git commit -q -m "$name $version"
 
-TALIS_SIGNING_KEY="$key" target/release/talis-sign sign "$dist"/*
+TALIS_SIGNING_KEY="$key" target/release/talis-sign sign "$version" "$dist"/*
 notes="$changes
 
 | File | For |

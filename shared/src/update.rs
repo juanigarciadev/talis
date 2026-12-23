@@ -7,6 +7,9 @@
 //! this file: a download is only run if its signature is valid, so a compromised GitHub account or a swapped file
 //! cannot make the programs install something that was not published with the key. The SHA-256 also detects a
 //! damaged download. Releases without a `.minisig` next to the installer are not offered.
+//!
+//! The signature also says which file of which version it is for (in its trusted comment, which is signed too), so that
+//! an old release, with its true signature, cannot be passed off as a newer one and bring back a fixed flaw.
 
 use crate::i18n::tr;
 use std::{
@@ -24,6 +27,9 @@ const REPO: &str = "juanigarciadev/talis";
 /// The public key the releases are signed with (made by `talis-sign keygen`; the secret one is not in the repository).
 const PUBLIC_KEY: &str = "RWRNVVm7bs+edPvyS0nENPz8ELTvNERWS7312Wh2HD04uNSdKbih90o3";
 
+/// The last release of each program signed without its version. Only up to these is such a signature accepted.
+const UNVERSIONED: [(&str, [u64; 3]); 5] = [("files", [0, 4, 1]), ("shot", [0, 2, 0]), ("notes", [0, 1, 1]), ("hub", [0, 3, 0]), ("replay", [0, 1, 5])];
+
 /// Where a program's releases are.
 pub struct Source {
     /// The start of its tags: "files" for `files-v1.2.3`.
@@ -37,6 +43,7 @@ pub struct Source {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Release {
     pub version: String,
+    app: &'static str,
     asset: &'static str,
     url: String,
     /// Where the signature of the installer is.
@@ -133,6 +140,7 @@ pub fn parse(json: &[u8], source: &Source) -> Option<Release> {
     let trusted = format!("https://github.com/{REPO}/releases/download/");
     (url.starts_with(&trusted) && signature_url.starts_with(&trusted)).then(|| Release {
         version: version.map(|n| n.to_string()).join("."),
+        app: source.app,
         asset: source.asset,
         url: url.to_owned(),
         signature_url: signature_url.to_owned(),
@@ -147,7 +155,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Downloads and checks the release, and lets it install itself over the current one.
 pub fn apply(release: &Release, stage: impl Fn(Stage)) -> io::Result<()> {
-    let dir = std::env::temp_dir().join(format!("talis-update-{}", std::process::id()));
+    let dir = crate::fsx::private_temp().join(format!("talis-update-{}", std::process::id()));
     let done = (|| {
         // Told only when the percent changes.
         let last = std::cell::Cell::new(255);
@@ -192,7 +200,10 @@ pub fn download(release: &Release, dir: &Path, percent: impl Fn(u8)) -> io::Resu
     if !signature.status.success() {
         return Err(io::Error::other(tr("could not download the signature", "no se pudo descargar la firma")));
     }
-    verify(&bytes, &String::from_utf8_lossy(&signature.stdout))?;
+    let signed = verify(&bytes, &String::from_utf8_lossy(&signature.stdout))?;
+    if !is_for(&signed, release.app, release.asset, &release.version) {
+        return Err(io::Error::other(tr("the signature is of another version: it was not installed", "la firma es de otra versión: no se instaló")));
+    }
     // A download has no permission to run until it is checked.
     #[cfg(unix)]
     {
@@ -202,12 +213,23 @@ pub fn download(release: &Release, dir: &Path, percent: impl Fn(u8)) -> io::Resu
     Ok(file)
 }
 
-/// Is `signature` (the text of a `.minisig`) a valid signature of `bytes` by the key of the suite?
-pub fn verify(bytes: &[u8], signature: &str) -> io::Result<()> {
+/// Whether what was signed is this file of this version. `signed` is the trusted comment of a signature.
+fn is_for(signed: &str, app: &str, asset: &str, version: &str) -> bool {
+    if signed == format!("file:{asset} version:{version}") {
+        return true;
+    }
+    let old = UNVERSIONED.iter().find(|(name, _)| *name == app);
+    signed == format!("file:{asset}") && old.is_some_and(|(_, last)| numbers(version).is_some_and(|v| v <= *last))
+}
+
+/// Is `signature` (the text of a `.minisig`) a valid signature of `bytes` by the key of the suite? Returns what the
+/// signature says it signed.
+pub fn verify(bytes: &[u8], signature: &str) -> io::Result<String> {
     let wrong = || io::Error::other(tr("the signature is not valid: this file was not published by Talis", "la firma no es válida: este archivo no lo publicó Talis"));
     let key = minisign_verify::PublicKey::from_base64(PUBLIC_KEY).map_err(|_| wrong())?;
     let signature = minisign_verify::Signature::decode(signature).map_err(|_| wrong())?;
-    key.verify(bytes, &signature, false).map_err(|_| wrong())
+    key.verify(bytes, &signature, false).map_err(|_| wrong())?;
+    Ok(signature.trusted_comment().to_owned())
 }
 
 #[cfg(test)]
@@ -225,11 +247,26 @@ mod tests {
 
     #[test]
     fn only_what_the_owner_signed_is_accepted() {
-        assert!(verify(b"talis", SIGNED).is_ok());
+        assert_eq!(verify(b"talis", SIGNED).unwrap(), "file:vector.bin");
+        // What it says it signed cannot be changed: it is signed too.
+        assert!(verify(b"talis", &SIGNED.replace("file:vector.bin", "file:vector.bin version:9.0.0")).is_err());
         // Another content, a damaged signature or none at all.
         assert!(verify(b"talis!", SIGNED).is_err());
         assert!(verify(b"talis", &SIGNED.replace("RURNVV", "RURNVW")).is_err());
         assert!(verify(b"talis", "").is_err());
+    }
+
+    #[test]
+    fn a_signature_is_only_good_for_its_own_version() {
+        let fits = |signed, version| is_for(signed, "files", "Setup.exe", version);
+        assert!(fits("file:Setup.exe version:0.5.0", "0.5.0"));
+        // An old release passed off as a new one, or another file.
+        assert!(!fits("file:Setup.exe version:0.4.2", "0.5.0"));
+        assert!(!fits("file:Other.exe version:0.5.0", "0.5.0"));
+        // Without a version: only what was published that way.
+        assert!(fits("file:Setup.exe", "0.4.1"));
+        assert!(!fits("file:Setup.exe", "0.4.2"));
+        assert!(!is_for("file:Setup.exe", "new-program", "Setup.exe", "0.1.0"));
     }
 
     #[test]

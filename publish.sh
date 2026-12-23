@@ -40,7 +40,7 @@ git tag "$app-v$version"
 git push origin main "$app-v$version"
 cp "target/release/talis-$app.exe" "target/release/$setup"
 # The signature is what the programs check before installing an update; the .sha256 is for people.
-TALIS_SIGNING_KEY="$key" target/release/talis-sign.exe sign "target/release/$setup"
+TALIS_SIGNING_KEY="$key" target/release/talis-sign.exe sign "$version" "target/release/$setup"
 # The hash people compare their download with: see "Checking your installer" in the README.
 hash=$(sha256sum "target/release/$setup" | cut -d' ' -f1)
 echo "$hash  $setup" > "target/release/$setup.sha256"
