@@ -116,8 +116,12 @@ pub fn product() -> setup::Product {
         version: env!("CARGO_PKG_VERSION"),
         icon: Lucide::Crop,
         installed: installed(),
-        choices: vec![setup::Choice { icon: Lucide::Power, title: tr("Start with Windows", "Arrancar con Windows").into(), detail: tr("So the shortcut always works.", "Para que el atajo funcione siempre.").into(), on: proposed() }],
-        install: |on| install(on[0]),
+        choices: vec![setup::Choice { icon: Lucide::Power, title: tr("Start with Windows", "Arrancar con Windows").into(), detail: tr("So the shortcut always works.", "Para que el atajo funcione siempre.").into(), on: proposed() }, talis_shared::tray::choice(installed() && !talis_shared::tray::hidden(APP))],
+        // The icon is that of the program that waits for the shortcut: asking for it means it starts with Windows.
+        install: |on| {
+            talis_shared::tray::set_hidden(APP, !on[1])?;
+            install(on[0] || on[1])
+        },
         // It is already running: opening it means a first capture.
         open: || {
             tray::ask_capture();

@@ -1,6 +1,13 @@
 //! The capture screen: the frozen desktop over every monitor, where the area is chosen and drawn on.
 
-use std::{cell::RefCell, path::PathBuf, ptr::null_mut};
+use std::{
+    cell::RefCell,
+    io::Read as _,
+    os::windows::io::AsRawHandle as _,
+    path::PathBuf,
+    process::{Command, Stdio},
+    ptr::null_mut,
+};
 
 use talis_shared::{i18n::tr, share};
 use windows_sys::Win32::{
@@ -1109,10 +1116,58 @@ fn ask_path(owner: HWND) -> Option<PathBuf> {
     }
 }
 
+/// The installed Talis Files, if it is one that has "Save as" (0.4.2 or later).
+fn files_dialog() -> Option<PathBuf> {
+    let exe = talis_shared::install::install_dir("Talis Files").ok()?.join("talis-files.exe");
+    let version = talis_shared::install::registered_version("Talis Files")?;
+    (exe.is_file() && talis_shared::update::numbers(&version)? >= [0, 4, 2]).then_some(exe)
+}
+
+/// Asks where with the window of Talis Files. The capture covers the screen, so it hides meanwhile. `Ok(None)` if
+/// cancelled; `Err` if that window could not be had, to ask with the system's.
+fn ask_files(window: HWND, exe: &std::path::Path) -> Result<Option<PathBuf>, ()> {
+    let pictures = std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("Pictures")).unwrap_or_default();
+    let mut child = Command::new(exe).arg("--save-as").arg(pictures.join(picture_name())).stdout(Stdio::piped()).spawn().map_err(drop)?;
+    unsafe {
+        // Without it, Windows would open the new window behind the others.
+        AllowSetForegroundWindow(child.id());
+        ShowWindow(window, SW_HIDE);
+        let process = child.as_raw_handle() as HANDLE;
+        // This thread goes on attending its messages while it waits.
+        while MsgWaitForMultipleObjects(1, &process, 0, u32::MAX, QS_ALLINPUT) == WAIT_OBJECT_0 + 1 {
+            let mut message: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        ShowWindow(window, SW_SHOW);
+        SetForegroundWindow(window);
+    }
+    let mut told = String::new();
+    child.stdout.take().ok_or(())?.read_to_string(&mut told).map_err(drop)?;
+    match child.wait().map_err(drop)?.code() {
+        Some(0) => told.lines().last().map(|line| Some(PathBuf::from(line))).ok_or(()),
+        Some(1) => Ok(None),
+        _ => Err(()),
+    }
+}
+
 fn save(window: HWND, state: &RefCell<Overlay>) {
     let Some(picture) = state.borrow().picture() else { return };
     // Nothing is borrowed while the dialog is up: it repaints this window.
-    let Some(path) = ask_path(window) else { return };
+    let asked = match files_dialog() {
+        Some(exe) => match ask_files(window, &exe) {
+            Ok(path) => path,
+            Err(()) => ask_path(window),
+        },
+        None => ask_path(window),
+    };
+    // Closed while it was asking: there is nothing left to save from.
+    if unsafe { IsWindow(window) } == 0 {
+        return;
+    }
+    let Some(path) = asked else { return };
     match write_png(&picture, &path) {
         Ok(()) => unsafe {
             DestroyWindow(window);

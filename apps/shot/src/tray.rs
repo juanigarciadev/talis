@@ -104,6 +104,10 @@ fn keys() -> String {
 /// Puts or refreshes the icon next to the clock.
 fn show_icon(window: HWND) {
     let mut data = icon_data(window);
+    if talis_shared::tray::hidden("Talis Shot") {
+        unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
+        return;
+    }
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     data.uCallbackMessage = WM_TRAY;
     // Resource 1 of the .exe (see build.rs), at the small icon size.
