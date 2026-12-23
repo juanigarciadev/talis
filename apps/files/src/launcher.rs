@@ -2,10 +2,10 @@
 //! bar to find programs and open them. The right arrow switches to searching files.
 
 use crate::i18n::{tr, trf};
-use talis_shared::menu;
+use talis_shared::{menu, update};
 #[cfg(windows)]
 use crate::sys::Quiet as _;
-use std::{cell::RefCell, path::{Path, PathBuf}, process::Command, rc::Rc, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use std::{cell::RefCell, path::{Path, PathBuf}, process::Command, rc::Rc, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::Relaxed}}, time::{Duration, Instant}};
 
 use futures::{StreamExt as _, channel::mpsc::unbounded};
 use gpui::{
@@ -1360,6 +1360,30 @@ pub fn run() {
         })
         .detach();
     });
+}
+
+/// "Check for updates" of the icon's menu: looks for a newer version and installs it, saying how it goes through
+/// `notify`. `Some` with the version when one was installed.
+pub fn update_from_tray(notify: impl Fn(&str)) -> Option<String> {
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if BUSY.swap(true, Relaxed) {
+        return None;
+    }
+    let done = update::latest(&crate::RELEASES).and_then(|release| {
+        let Some(release) = release else { return Ok(None) };
+        notify(&trf!("Updating to {}…", "Actualizando a {}…", release.version));
+        update::apply(&release, |_| {}).map(|()| Some(release.version))
+    });
+    BUSY.store(false, Relaxed);
+    match done {
+        Ok(None) => notify(tr("You already have the latest version.", "Ya tienes la última versión.")),
+        Ok(Some(version)) => {
+            notify(&trf!("Updated to {version}.", "Actualizado a {version}."));
+            return Some(version);
+        }
+        Err(e) => notify(&trf!("Could not update: {e}", "No se pudo actualizar: {e}")),
+    }
+    None
 }
 
 #[cfg(test)]

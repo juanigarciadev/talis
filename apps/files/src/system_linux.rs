@@ -338,6 +338,11 @@ fn start_launcher(exe: &std::path::Path) -> io::Result<()> {
     }
 }
 
+/// Starts the installed launcher, for the running one to make way after an update.
+pub fn restart_launcher() -> io::Result<()> {
+    start_launcher(&install_dir(APP)?.join(EXE))
+}
+
 /// The launcher starts with the session: a `.desktop` file in `~/.config/autostart`.
 fn launcher_autostart() -> PathBuf {
     talis_shared::theme::config_dir().join("autostart").join(format!("{}.desktop", crate::tray::APP_ID))
@@ -398,6 +403,17 @@ pub fn set_background(on: bool) -> io::Result<()> {
 }
 
 /// What is shown when the installer is opened by hand (`--setup`).
+fn set_tray_icon(on: bool) -> io::Result<()> {
+    let file = crate::config::file();
+    let (mut config, problem) = crate::config::Config::load(&file);
+    // A file with mistakes is not overwritten.
+    if problem.is_none() && config.launcher.tray_icon != on {
+        config.launcher.tray_icon = on;
+        config.save(&file)?;
+    }
+    Ok(())
+}
+
 pub fn product() -> crate::setup::Product {
     use crate::{setup, theme::Lucide};
     let now = proposed();
@@ -410,15 +426,20 @@ pub fn product() -> crate::setup::Product {
         choices.push(setup::Choice { icon: Lucide::LayoutGrid, title: tr("Meta key", "Tecla Meta").into(), detail: tr("Opens the launcher instead of the application menu.", "Abre el launcher en vez del menú de aplicaciones.").into(), on: now.windows_key });
     }
     choices.push(setup::Choice { icon: Lucide::Zap, title: tr("Keep running in the background", "Mantener en segundo plano").into(), detail: tr("Folders open instantly. Uses some memory all the time.", "Las carpetas abren al instante. Usa algo de memoria todo el tiempo.").into(), on: now.background });
+    choices.push(talis_shared::tray::choice(install_dir(APP).is_ok_and(|dir| dir.join(EXE).is_file()) && crate::config::Config::load(&crate::config::file()).0.launcher.tray_icon));
     setup::Product {
         name: APP,
         version: crate::VERSION,
         icon: Lucide::FolderOpen,
         installed: install_dir(APP).is_ok_and(|dir| dir.join(EXE).is_file() && installed_version(&dir).is_some()),
         choices,
-        install: |on| match plasma() {
-            true => install(Options { default_explorer: on[0], launcher: on[1], windows_key: on[2], background: on[3] }),
-            false => install(Options { default_explorer: on[0], launcher: on[1], windows_key: false, background: on[2] }),
+        // The icon is the launcher's, the last switch: it is set before the launcher starts.
+        install: |on| {
+            set_tray_icon(on.last().copied().unwrap_or(false))?;
+            match plasma() {
+                true => install(Options { default_explorer: on[0], launcher: on[1], windows_key: on[2], background: on[3] }),
+                false => install(Options { default_explorer: on[0], launcher: on[1], windows_key: false, background: on[2] }),
+            }
         },
         open: || Command::new(install_dir(APP)?.join(EXE)).spawn().map(drop),
         tip: Some(setup::Tip {

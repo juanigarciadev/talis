@@ -419,6 +419,17 @@ pub fn set_launcher(on: bool) -> io::Result<()> {
 }
 
 /// What is shown when the installer is opened by hand.
+fn set_tray_icon(on: bool) -> io::Result<()> {
+    let file = crate::config::file();
+    let (mut config, problem) = crate::config::Config::load(&file);
+    // A file with mistakes is not overwritten.
+    if problem.is_none() && config.launcher.tray_icon != on {
+        config.launcher.tray_icon = on;
+        config.save(&file)?;
+    }
+    Ok(())
+}
+
 pub fn product() -> crate::setup::Product {
     use crate::{setup, theme::Lucide};
     let now = proposed();
@@ -433,8 +444,13 @@ pub fn product() -> crate::setup::Product {
             setup::Choice { icon: Lucide::Search, title: LAUNCHER_NAME.into(), detail: trf!("{keys} to open programs and files. Starts with Windows.", "{keys} para abrir programas y archivos. Arranca con Windows.").into(), on: now.launcher },
             setup::Choice { icon: Lucide::LayoutGrid, title: tr("Windows key", "Tecla Windows").into(), detail: tr("Opens the launcher instead of Start.", "Abre el launcher en vez de Inicio.").into(), on: now.windows_key },
             setup::Choice { icon: Lucide::Zap, title: tr("Keep running in the background", "Mantener en segundo plano").into(), detail: tr("Folders open instantly. Uses some memory all the time.", "Las carpetas abren al instante. Usa algo de memoria todo el tiempo.").into(), on: now.background },
+            talis_shared::tray::choice(install_dir(APP).is_ok_and(|dir| dir.join(EXE).is_file()) && crate::config::Config::load(&crate::config::file()).0.launcher.tray_icon),
         ],
-        install: |on| install(Options { default_explorer: on[0], launcher: on[1], windows_key: on[2], background: on[3] }),
+        // The icon is the launcher's: it is set before the launcher starts.
+        install: |on| {
+            set_tray_icon(on[4])?;
+            install(Options { default_explorer: on[0], launcher: on[1], windows_key: on[2], background: on[3] })
+        },
         open: || Command::new(install_dir(APP)?.join(EXE)).spawn().map(drop),
         tip: Some(setup::Tip {
             choice: 1,

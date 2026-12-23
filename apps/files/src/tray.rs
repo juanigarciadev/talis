@@ -198,6 +198,20 @@ fn show_icon(window: isize, show: bool, tip: &str) {
     }
 }
 
+/// A notification from the icon: the menu has nowhere else to answer.
+fn balloon(window: isize, text: &str) {
+    const MODIFY: u32 = 1;
+    let mut data = icon_data(window);
+    data.flags = 0x10; // info
+    for (to, from) in data.info.iter_mut().zip(text.encode_utf16().take(255)) {
+        *to = from;
+    }
+    for (to, from) in data.info_title.iter_mut().zip(crate::system::APP.encode_utf16().take(63)) {
+        *to = from;
+    }
+    unsafe { Shell_NotifyIconW(MODIFY, &data) };
+}
+
 /// The keyboard hook, while the Windows key opens the launcher.
 static HOOK: AtomicIsize = AtomicIsize::new(0);
 /// The Windows key went down and nothing else has been pressed since.
@@ -288,13 +302,20 @@ fn menu(window: isize) {
     const OPEN: usize = 1;
     const FILES: usize = 2;
     const HIDE: usize = 3;
+    const UPDATE: usize = 4;
+    const QUIT: usize = 5;
     let open = format!("{}\t{}", tr("Open Talis Launcher", "Abrir Talis Launcher"), settings().shortcut.label());
     let chosen = unsafe {
         let menu = CreatePopupMenu();
         AppendMenuW(menu, 0, OPEN, wide(&open).as_ptr());
         AppendMenuW(menu, 0, FILES, wide(tr("Open Talis Files", "Abrir Talis Files")).as_ptr());
+        // Only the installed copy updates itself.
+        if crate::system::installed() {
+            AppendMenuW(menu, 0, UPDATE, wide(tr("Check for updates", "Buscar actualizaciones")).as_ptr());
+        }
         AppendMenuW(menu, 0x800, 0, std::ptr::null());
-        AppendMenuW(menu, 0, HIDE, wide(tr("Hide icon", "Quitar icono")).as_ptr());
+        AppendMenuW(menu, 0, HIDE, wide(tr("Hide icon", "Quitar ícono")).as_ptr());
+        AppendMenuW(menu, 0, QUIT, wide(tr("Quit", "Salir")).as_ptr());
         let mut at = Point { x: 0, y: 0 };
         GetCursorPos(&mut at);
         // Otherwise clicking outside does not close the menu.
@@ -310,6 +331,15 @@ fn menu(window: isize) {
         }
         FILES => {
             let _ = std::env::current_exe().and_then(|exe| Command::new(exe).spawn());
+        }
+        // Downloading takes a while: the icon keeps answering meanwhile. Installing closes this launcher and
+        // starts the new one.
+        UPDATE => drop(std::thread::spawn(move || crate::launcher::update_from_tray(|text| balloon(window, text)))),
+        // Ends the launcher and the program kept in the background; a window that is open stays.
+        QUIT => {
+            crate::system::stop_idle();
+            show_icon(window, false, "");
+            std::process::exit(0);
         }
         HIDE => {
             let path = config::file();

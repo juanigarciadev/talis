@@ -6,17 +6,21 @@
 //! Both wait without doing anything: a thread in `accept` and one on a D-Bus signal.
 
 use std::{
+    collections::HashMap,
     fs,
     io::{Read, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::PathBuf,
+    process::Command,
     time::Duration,
 };
 
 use ashpd::desktop::global_shortcuts::{BindShortcutsOptions, GlobalShortcuts, NewShortcut};
 use futures::{StreamExt as _, channel::mpsc::{UnboundedSender, unbounded}};
 
-use crate::config::{self, Hotkey};
+use zbus::zvariant::Value;
+
+use crate::{config::{self, Hotkey}, i18n::tr};
 
 /// What the desktop calls this program when it is asked to register it.
 pub const APP_ID: &str = "dev.talis.Launcher";
@@ -60,7 +64,7 @@ async fn portal(pressed: UnboundedSender<()>, hotkey: Hotkey) -> Result<(), ashp
     let _ = ashpd::register_host_app(ashpd::AppID::try_from(APP_ID)?).await;
     let shortcuts = GlobalShortcuts::new().await?;
     let session = shortcuts.create_session(Default::default()).await?;
-    let wanted = [NewShortcut::new(SHORTCUT, crate::i18n::tr("Open the launcher", "Abrir el launcher")).preferred_trigger(trigger(hotkey))];
+    let wanted = [NewShortcut::new(SHORTCUT, tr("Open the launcher", "Abrir el launcher")).preferred_trigger(trigger(hotkey))];
     let bound = shortcuts.bind_shortcuts(&session, &wanted, None, BindShortcutsOptions::default()).await?.response()?;
     // Plasma keeps what was proposed as the default and leaves the shortcut without a key until the user picks one.
     if bound.shortcuts().iter().all(|s| s.trigger_description().is_empty()) {
@@ -79,7 +83,7 @@ async fn portal(pressed: UnboundedSender<()>, hotkey: Hotkey) -> Result<(), ashp
 }
 
 /// The icon next to the clock, as the desktop's tray asks programs to offer it (StatusNotifierItem): a click opens
-/// the launcher. It is a name on the session bus, so it costs nothing while nobody asks it anything.
+/// the launcher and a right click its menu. It is a name on the session bus, so it costs nothing while nobody asks it anything.
 struct Icon {
     pressed: UnboundedSender<()>,
 }
@@ -94,9 +98,8 @@ impl Icon {
         let _ = self.pressed.unbounded_send(());
     }
 
-    fn context_menu(&self, _x: i32, _y: i32) {
-        let _ = self.pressed.unbounded_send(());
-    }
+    /// The desktop draws the menu itself, from what `menu` points at.
+    fn context_menu(&self, _x: i32, _y: i32) {}
 
     fn scroll(&self, _delta: i32, _orientation: &str) {}
 
@@ -138,14 +141,181 @@ impl Icon {
 
     #[zbus(property)]
     fn menu(&self) -> zbus::zvariant::ObjectPath<'_> {
-        zbus::zvariant::ObjectPath::from_static_str_unchecked("/NO_DBUSMENU")
+        zbus::zvariant::ObjectPath::from_static_str_unchecked(MENU_PATH)
     }
+}
+
+const MENU_PATH: &str = "/MenuBar";
+const OPEN_LAUNCHER: i32 = 1;
+const OPEN_FILES: i32 = 2;
+const UPDATE: i32 = 3;
+const SEPARATOR: i32 = 4;
+const QUIT: i32 = 5;
+const HIDE: i32 = 6;
+
+/// A right click on the icon: the desktop asks what is in the menu and draws it (`com.canonical.dbusmenu`).
+struct Menu {
+    pressed: UnboundedSender<()>,
+}
+
+type Properties = HashMap<String, Value<'static>>;
+/// An entry as the protocol sends it: its number, its properties and what hangs from it.
+type Entry = (i32, Properties, Vec<Value<'static>>);
+
+/// The entries in order. Only the installed copy updates itself.
+fn entries() -> Vec<i32> {
+    let mut all = vec![OPEN_LAUNCHER, OPEN_FILES, UPDATE, SEPARATOR, HIDE, QUIT];
+    all.retain(|id| *id != UPDATE || crate::system::installed());
+    all
+}
+
+fn properties(id: i32) -> Properties {
+    let (key, value) = match id {
+        0 => ("children-display", "submenu"),
+        OPEN_LAUNCHER => ("label", tr("Open Talis Launcher", "Abrir Talis Launcher")),
+        OPEN_FILES => ("label", tr("Open Talis Files", "Abrir Talis Files")),
+        UPDATE => ("label", tr("Check for updates", "Buscar actualizaciones")),
+        SEPARATOR => ("type", "separator"),
+        HIDE => ("label", tr("Hide icon", "Quitar ícono")),
+        QUIT => ("label", tr("Quit", "Salir")),
+        _ => return Properties::new(),
+    };
+    let mut all = Properties::from([(key.to_owned(), Value::from(value.to_owned()))]);
+    if id == OPEN_LAUNCHER {
+        // Shown next to the name, as Windows does: a list of combinations, each a list of keys.
+        let label = config::Config::load(&config::file()).0.launcher.shortcut.label();
+        let keys: Vec<String> = label.split('+').map(|key| match key {
+            "Win" => "Super".to_owned(),
+            "Ctrl" => "Control".to_owned(),
+            "Espacio" => "Space".to_owned(),
+            other => other.to_owned(),
+        }).collect();
+        all.insert("shortcut".to_owned(), Value::from(vec![keys]));
+    }
+    all
+}
+
+impl Menu {
+    fn chosen(&self, id: i32, event: &str) {
+        if event != "clicked" {
+            return;
+        }
+        match id {
+            OPEN_LAUNCHER => drop(self.pressed.unbounded_send(())),
+            OPEN_FILES => drop(std::env::current_exe().and_then(|exe| Command::new(exe).spawn())),
+            // Downloading takes a while: the bus is not kept waiting.
+            UPDATE => drop(std::thread::spawn(update_now)),
+            HIDE => hide_icon(),
+            QUIT => quit(),
+            _ => {}
+        }
+    }
+}
+
+#[zbus::interface(name = "com.canonical.dbusmenu")]
+impl Menu {
+    fn get_layout(&self, parent: i32, _depth: i32, _names: Vec<String>) -> (u32, Entry) {
+        let children = if parent == 0 { entries() } else { Vec::new() };
+        let children = children.into_iter().map(|id| Value::from((id, properties(id), Vec::<Value>::new()))).collect();
+        (1, (parent, properties(parent), children))
+    }
+
+    fn get_group_properties(&self, ids: Vec<i32>, _names: Vec<String>) -> Vec<(i32, Properties)> {
+        let ids = if ids.is_empty() { entries() } else { ids };
+        ids.into_iter().map(|id| (id, properties(id))).collect()
+    }
+
+    fn get_property(&self, id: i32, name: &str) -> zbus::fdo::Result<Value<'static>> {
+        properties(id).remove(name).ok_or_else(|| zbus::fdo::Error::InvalidArgs(name.to_owned()))
+    }
+
+    fn event(&self, id: i32, event: &str, _data: Value<'_>, _timestamp: u32) {
+        self.chosen(id, event);
+    }
+
+    fn event_group(&self, events: Vec<(i32, String, Value<'_>, u32)>) -> Vec<i32> {
+        for (id, event, _, _) in events {
+            self.chosen(id, &event);
+        }
+        Vec::new()
+    }
+
+    fn about_to_show(&self, _id: i32) -> bool {
+        false
+    }
+
+    fn about_to_show_group(&self, _ids: Vec<i32>) -> (Vec<i32>, Vec<i32>) {
+        Default::default()
+    }
+
+    #[zbus(property)]
+    fn version(&self) -> u32 {
+        3
+    }
+
+    #[zbus(property)]
+    fn text_direction(&self) -> &str {
+        "ltr"
+    }
+
+    #[zbus(property)]
+    fn status(&self) -> &str {
+        "normal"
+    }
+
+    #[zbus(property)]
+    fn icon_theme_path(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// A notification of the desktop: the menu has nowhere else to answer.
+fn notify(text: &str) {
+    let _ = futures::executor::block_on(async {
+        let connection = zbus::Connection::session().await?;
+        let hints: HashMap<&str, Value> = HashMap::new();
+        let message = (crate::system::APP, 0u32, "talis-files", crate::system::APP, text, Vec::<&str>::new(), hints, -1i32);
+        connection.call_method(Some("org.freedesktop.Notifications"), "/org/freedesktop/Notifications", Some("org.freedesktop.Notifications"), "Notify", &message).await
+    });
+}
+
+/// Installs a newer version and starts the launcher again, which is then the new one.
+fn update_now() {
+    if crate::launcher::update_from_tray(notify).is_some() {
+        // Without its socket the new one does not take this one for the launcher that stays.
+        let _ = fs::remove_file(socket());
+        if crate::system::restart_launcher().is_ok() {
+            std::process::exit(0);
+        }
+    }
+}
+
+/// Takes the icon away; the launcher stays. Settings brings it back.
+fn hide_icon() {
+    let file = config::file();
+    let (mut config, problem) = config::Config::load(&file);
+    // A file with mistakes is not overwritten.
+    if problem.is_none() {
+        config.launcher.tray_icon = false;
+        if config.save(&file).is_ok() {
+            reload_running();
+        }
+    }
+}
+
+/// Ends the launcher and the program kept in the background; a window that is open stays.
+fn quit() {
+    crate::system::stop_idle();
+    // The Meta key goes back to the application menu: nobody would answer it. The next start takes it again.
+    sync_windows_key(false);
+    let _ = fs::remove_file(socket());
+    std::process::exit(0);
 }
 
 /// Puts the icon in the tray. It stays while the returned connection is kept.
 async fn show_icon(pressed: UnboundedSender<()>) -> zbus::Result<zbus::Connection> {
     let name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
-    let connection = zbus::connection::Builder::session()?.name(name.clone())?.serve_at("/StatusNotifierItem", Icon { pressed })?.build().await?;
+    let connection = zbus::connection::Builder::session()?.name(name.clone())?.serve_at("/StatusNotifierItem", Icon { pressed: pressed.clone() })?.serve_at(MENU_PATH, Menu { pressed })?.build().await?;
     connection
         .call_method(Some("org.kde.StatusNotifierWatcher"), "/StatusNotifierWatcher", Some("org.kde.StatusNotifierWatcher"), "RegisterStatusNotifierItem", &name.as_str())
         .await?;
@@ -230,7 +400,7 @@ async fn give_key(hotkey: Hotkey) -> Result<(), ashpd::Error> {
         return Ok(());
     }
     let connection = ashpd::zbus::Connection::session().await?;
-    let action = vec![APP_ID.to_owned(), SHORTCUT.to_owned(), "Talis Launcher".to_owned(), crate::i18n::tr("Open the launcher", "Abrir el launcher").to_owned()];
+    let action = vec![APP_ID.to_owned(), SHORTCUT.to_owned(), "Talis Launcher".to_owned(), tr("Open the launcher", "Abrir el launcher").to_owned()];
     // 4: do not load what was saved before.
     connection.call_method(Some("org.kde.kglobalaccel"), "/kglobalaccel", Some("org.kde.KGlobalAccel"), "setShortcut", &(action, vec![qt_key(hotkey)], 4u32)).await?;
     let _ = fs::create_dir_all(config::folder());
@@ -254,7 +424,7 @@ fn set_keys(component: &str, action: &str, component_name: &str, action_name: &s
     args.extend(keys.iter().map(i32::to_string));
     // 4: do not load what was saved before.
     args.push("4".to_owned());
-    std::process::Command::new("busctl").args(args).stdout(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+    Command::new("busctl").args(args).stdout(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
 /// In Plasma the Meta key alone belongs to the application menu (with Alt+F1). Taking it is leaving the menu with
@@ -263,10 +433,10 @@ fn set_keys(component: &str, action: &str, component_name: &str, action_name: &s
 pub fn windows_key(on: bool) -> std::io::Result<()> {
     let hotkey = config::Config::load(&config::file()).0.launcher.shortcut;
     let menu = |keys: &[i32]| set_keys("plasmashell", "activate application launcher", "Plasma", "activate application launcher", keys);
-    let ours = |keys: &[i32]| set_keys(APP_ID, SHORTCUT, "Talis Launcher", &crate::i18n::tr("Open the launcher", "Abrir el launcher"), keys);
+    let ours = |keys: &[i32]| set_keys(APP_ID, SHORTCUT, "Talis Launcher", &tr("Open the launcher", "Abrir el launcher"), keys);
     let done = if on { menu(&[ALT_F1]) && ours(&[qt_key(hotkey), META_ALONE]) } else { menu(&[META_ALONE, ALT_F1]) && ours(&[qt_key(hotkey)]) };
     if !done {
-        return Err(std::io::Error::other(crate::i18n::tr("this needs the KDE Plasma desktop", "esto necesita el escritorio KDE Plasma")));
+        return Err(std::io::Error::other(tr("this needs the KDE Plasma desktop", "esto necesita el escritorio KDE Plasma")));
     }
     if on {
         let _ = fs::create_dir_all(config::folder());
