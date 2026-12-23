@@ -1,6 +1,7 @@
 //! What every program of the Talis suite uses.
 
 pub mod controls;
+pub mod fsx;
 pub mod gpu;
 pub mod i18n;
 pub mod install;
