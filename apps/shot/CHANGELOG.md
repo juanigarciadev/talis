@@ -1,6 +1,14 @@
 # Talis Shot
 
-## 0.2.1
+## 0.2.2
+
+### Fixes
+
+- On Linux, an area can be chosen from the very edges of the screen: they no longer act as if resizing a window.
+- On Linux with KDE, the top left corner can be used while capturing, without the overview of desktops opening.
+- On Linux, choosing, moving and resizing an area goes on from one monitor to another, and ends where it is let go.
+- On Linux, the cursor shows when the area can be resized or moved.
+
 
 ### Features
 
