@@ -1,5 +1,22 @@
 # Talis Shot
 
+## 0.2.1
+
+### Features
+
+- The installer asks whether to put an icon in the tray (off unless chosen), and it can be changed later.
+- On Windows, saving asks with the window of Talis Files if it is installed (0.4.2 or later).
+- On Linux, a new option in the installer and the settings, off by default: stay in the background to open at once.
+- On Linux, "Save as…" beside Save (`Ctrl+Shift+S`), with the window of Talis Files (0.4.2 or later):
+  PNG, JPG, WebP or BMP.
+
+### Fixes
+
+- Security: an update is only installed if its signature names that version.
+- On Linux with KDE, it opens in much less time: the screen is taken directly from KWin.
+- On Linux, a picture of the whole screen is no longer left in your pictures folder each time it opens.
+- On Linux, Save puts the picture in your folder of pictures, whatever it is called, and names it with your local time.
+
 ## 0.2.0
 
 ### Features

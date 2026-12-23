@@ -1,14 +1,15 @@
 # Talis Shot
 
 Screenshots you can draw on, without opening a window: press **Print Screen**, choose the area, mark it up and paste
-it wherever you want. Part of the [Talis suite](../../README.md). It runs on Windows and, still in progress, on
-[Linux](#linux-in-progress).
+it wherever you want. Part of the [Talis suite](../../README.md). It runs on Windows and on
+[Linux](#linux).
 
 **[Download](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/TalisShot-Setup.exe)** `TalisShot-Setup.exe`,
-run it and choose whether it starts with Windows, so the shortcut always works. That option, like the rest, can be
-changed later from the menu of its icon next to the clock: there is no need to run the installer again.
+run it and choose whether it starts with Windows, so the shortcut always works, and whether it shows its **icon in the
+tray** (off unless chosen; asking for it also starts it with Windows). Both can be changed later: there is no need to
+run the installer again.
 
-![The capture screen: a selected area with a marker, a covered key, a box, an arrow, text and the toolbar](docs/capture.png)
+![The capture screen on Linux: a selected area with a handwritten WOW, a marker, a curve, an arrow, a box, numbers, a pixelated key and the toolbar](docs/capture.png)
 
 **Everything stays editable** until you copy it: select what you placed to move, rotate or restyle it.
 
@@ -23,6 +24,10 @@ If another program holds Print Screen (Lightshot, OneDrive...), close it or turn
 takes the key within a few seconds.
 
 ## Features
+
+### Saving
+- `Ctrl+S` saves a PNG. On Windows it asks where with the window of Talis Files, if 0.4.2 or later is installed, and
+  with Windows' own otherwise.
 
 ### Drawing
 - Pencil, line, arrow, box, **ellipse**, **numbered circle**, text, marker, **pixelate** and **blur**.
@@ -84,10 +89,11 @@ Rest the mouse on a button and it tells you its name and shortcut.
 - **Start with Windows** is a switch in that same menu.
 - The screen is frozen as it is when the shortcut is pressed; the mouse pointer is not included.
 
-## Linux (in progress)
+## Linux
 
-It runs on **KDE Plasma with Wayland**, the only desktop it has been tried on. Nothing stays running: the Print Screen key
-starts it, it takes the picture through the system's portal, and it ends with the capture.
+It runs on **KDE Plasma with Wayland**, the only desktop it has been tried on. The Print Screen key starts it, it takes
+the picture (from KWin on KDE, otherwise through the system's portal) and it ends with the capture. To open at once it
+can **stay in the background** (off by default).
 
 - `talis-shot --setup` installs it for the current user; `talis-shot --settings` (or **Settings** in the menu of its
   entry) changes its options later, as switches that apply at once. The **Print Screen key** option asks Plasma which
@@ -95,7 +101,7 @@ starts it, it takes the picture through the system's portal, and it ends with th
   gives it back exactly as it was when the option is turned off or with `talis-shot --uninstall`.
 - The same marks, colors, row of options and shortcuts as on Windows, except the text tool (below). `Enter` or `Ctrl+C`
   copies (through `wl-copy`, which keeps the picture on the clipboard after the program ends), `Ctrl+S` saves in
-  `~/Pictures`, undo and redo work as usual.
+  your pictures folder, **Save as…** (`Ctrl+Shift+S`, with Talis Files 0.4.2 or later) asks where and in which format, undo and redo work as usual.
 - **Every monitor stays frozen** with one selection over all of them: it can cross monitors and be moved from one to
   another. The toolbar goes on the monitor that has the bottom right corner of the selection. A monitor turned to
   portrait is found by the picture it has to fill, since Wayland tells its size as if it were not turned.
@@ -110,6 +116,7 @@ starts it, it takes the picture through the system's portal, and it ends with th
   - Everything else (Cinnamon, XFCE, Hyprland, sway...): the installer shows the exact command to bind, and the name of the
     program that has Print Screen if it can be told.
   - X11 sessions, which none of this has been tried on.
+- [ ] An **icon in the tray** is offered; its menu captures and opens the settings, without the rest of the Windows menu.
 - [ ] The **text** tool, selecting, moving and rotating what was placed, and sharing by QR.
 - [ ] Choose the monitor with the mouse on it: Wayland does not say where the pointer is, so every monitor is frozen and the
   first click picks one.

@@ -6968,7 +6968,7 @@ dependencies = [
 
 [[package]]
 name = "talis-shot"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ab_glyph",
  "ashpd 0.13.13",
