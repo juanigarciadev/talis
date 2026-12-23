@@ -79,6 +79,15 @@ pub fn env_dir(name: &str) -> io::Result<PathBuf> {
     std::env::var_os(name).map(PathBuf::from).ok_or_else(|| io::Error::other(trf!("{name} is missing", "falta {name}")))
 }
 
+/// The version of an installed program as "Installed apps" has it.
+#[cfg(windows)]
+pub fn registered_version(name: &str) -> Option<String> {
+    use std::os::windows::process::CommandExt as _;
+    let key = format!(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{name}");
+    let out = std::process::Command::new("reg.exe").args(["query", &key, "/v", "DisplayVersion"]).creation_flags(0x0800_0000).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).split_whitespace().last().map(str::to_owned)
+}
+
 /// Where a program gets installed: a user folder.
 #[cfg(windows)]
 pub fn install_dir(name: &str) -> io::Result<PathBuf> {
