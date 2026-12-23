@@ -7,7 +7,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
     time::{Duration, Instant},
 };
 
@@ -51,6 +51,10 @@ pub struct Player {
     held: Option<bool>,
     /// A picture is on its way: the first one, or the one of the moment moved to.
     pub waiting: bool,
+    /// An `ffmpeg` is getting the picture of a moment.
+    getting: Arc<AtomicBool>,
+    /// The moment changed meanwhile: its picture is asked for when that one comes.
+    again: bool,
 }
 
 /// What `ffprobe` says of a file: its length and the size of its video, if it has one.
@@ -107,6 +111,8 @@ impl Player {
             stale: None,
             held: None,
             waiting: size.is_some(),
+            getting: Arc::default(),
+            again: false,
         };
         player.still();
         Ok(player)
@@ -225,12 +231,16 @@ impl Player {
             self.base = self.length;
             self.stop();
         }
+        if self.again && !self.getting.load(Ordering::Acquire) {
+            self.again = false;
+            self.still();
+        }
         let mut slot = self.slot.lock().ok()?;
         if !slot.fresh {
             return None;
         }
         slot.fresh = false;
-        self.waiting = false;
+        self.waiting = self.again;
         let frame = slot.frame.clone();
         drop(slot);
         image_of(frame)
@@ -259,6 +269,7 @@ impl Player {
     /// Plays from `base`: video to be read here, sound to the audio of the desktop.
     fn start(&mut self) {
         self.stop();
+        self.again = false;
         let mut command = Command::new("ffmpeg");
         command.args(["-hide_banner", "-loglevel", "quiet", "-nostdin", "-re", "-ss"]).arg(format!("{:.3}", self.base)).arg("-i").arg(&self.clip);
         if let Some((width, height)) = self.size {
@@ -281,7 +292,14 @@ impl Player {
     /// The picture at `base`, with the file paused there.
     fn still(&mut self) {
         let Some((width, height)) = self.size else { return };
+        // One at a time: while the bar is dragged, a new one for each position would never let any be seen.
+        if !self.playing && self.getting.load(Ordering::Acquire) {
+            self.again = true;
+            self.waiting = true;
+            return;
+        }
         self.stop();
+        self.again = false;
         let Ok(mut child) = Command::new("ffmpeg")
             .args(["-hide_banner", "-loglevel", "quiet", "-nostdin", "-ss"])
             .arg(format!("{:.3}", self.base))
@@ -298,7 +316,15 @@ impl Player {
             return;
         };
         if let Some(mut pipe) = child.stdout.take() {
-            self.reading(width, height, move |buffer| pipe.read_exact(buffer).is_ok());
+            self.getting.store(true, Ordering::Release);
+            let getting = self.getting.clone();
+            self.reading(width, height, move |buffer| {
+                let more = pipe.read_exact(buffer).is_ok();
+                if !more {
+                    getting.store(false, Ordering::Release);
+                }
+                more
+            });
         }
         // It ends by itself after the one picture.
         self.waiting = true;
@@ -336,8 +362,8 @@ mod tests {
     use super::*;
 
     /// A clip of three seconds, made by ffmpeg itself. Without a sound: the tests must not make any.
-    fn clip() -> Option<PathBuf> {
-        let file = std::env::temp_dir().join(format!("talis-player-test-{}.mp4", std::process::id()));
+    fn clip(name: &str) -> Option<PathBuf> {
+        let file = std::env::temp_dir().join(format!("talis-player-{name}-{}.mp4", std::process::id()));
         let made = Command::new("ffmpeg")
             .args(["-hide_banner", "-loglevel", "quiet", "-y", "-f", "lavfi", "-i", "testsrc=duration=3:size=320x180:rate=30"])
             .arg(&file)
@@ -358,7 +384,7 @@ mod tests {
 
     #[test]
     fn a_clip_has_a_length_a_picture_and_moves() {
-        let Some(file) = clip() else { return };
+        let Some(file) = clip("test") else { return };
         let mut player = Player::open(&file).unwrap();
         assert!((player.duration() - 3.0).abs() < 0.3);
         assert!(player.has_picture());
@@ -372,6 +398,22 @@ mod tests {
         player.seek(2.0);
         assert!((player.at() - 2.0).abs() < 0.01);
         assert!(wait(&mut player, |p| p.picture((320, 180)).is_some()), "no picture after moving");
+        let _ = std::fs::remove_file(file);
+    }
+
+    /// Dragging the bar asks for many moments faster than their pictures come.
+    #[test]
+    fn a_dragged_bar_ends_on_the_picture_of_where_it_was_left() {
+        let Some(file) = clip("dragged") else { return };
+        let mut player = Player::open(&file).unwrap();
+        for step in 0..40 {
+            player.seek(step as f32 * 0.05);
+        }
+        assert!(wait(&mut player, |p| {
+            p.picture((320, 180));
+            !p.waiting
+        }));
+        assert!(!player.again);
         let _ = std::fs::remove_file(file);
     }
 
