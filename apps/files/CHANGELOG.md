@@ -2,8 +2,36 @@
 
 ## 0.4.2
 
+### Features
+
+- The installer asks whether to put an icon in the tray (off unless chosen), and it can be changed later.
+- Command palette (`Ctrl+Shift+P`): every action and custom command, found by typing its name.
+- Its own "Save as" window, which Talis Shot uses: favorites, drives and USB, back and forward, search, a path
+  that can be typed, the keyboard, hidden files, thumbnails with date and the newest first, rename and delete with the
+  right button, PNG, JPG, WebP or BMP, and it opens on the folder last saved into.
+- Compare folders, in split view: selects on each side what the other lacks or has different.
+- On Linux, with the default explorer on, "Show in folder" of browsers and other programs opens Talis Files.
+
 ### Fixes
 
+- On Linux, the right click on empty space has "New": folder, text, Markdown and OpenDocument files, scripts, a web
+  page and copies of your templates.
+- "New vault" is inside "New".
+- On Linux, Settings no longer says that the system theme follows Windows.
+- On Linux, "Open with" asks which program, instead of opening the default one.
+- Security: an update is only installed if its signature names that version, so an older release cannot be passed off
+  as a new one.
+- On Linux, Desktop, Downloads, Documents, Pictures, Music and Videos are found by the name they have in your language.
+- On Linux, USB drives show among the drives again.
+- On Linux, search finds what was just created or moved in your personal folder and other disks, without waiting for
+  the next walk.
+- Opening a folder by a relative path works when Talis Files is already open.
+- On Linux, names with `:` or `\` are accepted, as the system does.
+- On Linux, renaming a file to the name of another that differs only in capitals no longer overwrites it.
+- On Linux, what is extracted from vaults and archives, and downloaded updates, can only be read by your user;
+  what a crashed window left behind is removed.
+- On Linux, a right click on the icon next to the clock opens a menu, as on Windows, instead of the launcher.
+- The menu of that icon can also check for updates and quit.
 - Undoing a delete brings the file back also when its folder was opened by its short name (`C:\Users\LAPTOP~1`),
   as happens with a user name that has a space.
 

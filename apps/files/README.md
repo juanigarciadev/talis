@@ -8,14 +8,12 @@ run it and choose whether it becomes your default file explorer and whether to e
 (`Win+Alt+Space`). Video and audio preview use [the codecs Windows has](#video-and-audio), so some formats have no preview
 without it.
 
+It also runs on [Linux](#linux).
+
 > [!NOTE]
-> **Coming in 0.4.0.** What is marked *(0.4.0)* below is already in the code but not in the download yet:
-> folder vaults, finding duplicate files, filters typed in the search box, commands in the address bar, drive
-> space that updates by itself and the launcher's power actions as one chip that unfolds the rest. It also runs on
-> [Linux](#linux-in-progress), in progress.
->
-> To try it before the release, [build it yourself](#try-what-is-coming). It has had less testing than a release,
-> so keep a copy of anything you put in a vault.
+> **Coming in 0.4.2,** already in the code but not in the download yet: the command palette, comparing folders in
+> split view, its own "Save as" window (which Talis Shot uses) and choosing at install whether to show the icon in
+> the tray. To try it before the release, [build it yourself](#try-what-is-coming).
 
 ![Talis Files showing a folder in the detail list](docs/list.png)
 
@@ -28,10 +26,17 @@ without it.
 ![The Settings screen](docs/settings.png)
 
 <p align="center">
-  <img src="docs/installer.png" width="300" alt="The installer: choose the default file explorer and Talis Launcher">
+  <img src="docs/installer.png" width="300" alt="The installer: the default explorer, Talis Launcher, running in the background and the icon in the tray">
 </p>
 
+<sub>The screenshots were taken on Linux; on Windows the windows are the same, with its drives and names.</sub>
+
 ## Features
+
+### Compare folders and "Save as"
+- With the view split, **Compare folders** selects on each side what the other lacks or has different.
+- Talis Shot saves with a "Save as" window of Talis Files: favorites, drives, search, thumbnails and a path that can
+  be typed.
 
 ### Home, tray and preview panel
 - **Home** (first in the sidebar): your favorites, the drives with their free space and the files opened lately.
@@ -121,15 +126,15 @@ installed `git`, shows in list view, and a repository without changes shows noth
 
 ### Talis Launcher (`Win+Alt+Space`)
 
-![Talis Launcher searching for "dis": Discord, two Windows settings and Disk Cleanup](docs/launcher.png)
+![Talis Launcher searching for "fi": Firefox and other installed programs](docs/launcher.png)
 
 - The shortcut can be changed in Settings (the Windows key, `Ctrl+Alt+Space`, `Alt+Shift+Space` or `Ctrl+Space`). There is also an
-  icon next to the clock: click it to open the bar, right click to hide it.
+  **icon in the tray**, chosen when installing or in Settings: a click opens the bar, a right click its menu.
 - A floating bar to find and open programs, Microsoft Store ones too. Arrows to choose, `Enter` to open,
   `Esc` or a click outside to close.
 - **Lock**, **Sign out**, **Sleep**, **Hibernate**, **Restart** and **Shut down** too: type their name (in English or
   Spanish). Signing out, restarting and shutting down ask for a second `Enter`.
-- *(0.4.0)* With nothing typed, these actions are one **power chip** at the bottom of the bar: pressing it unfolds the
+- With nothing typed, these actions are one **power chip** at the bottom of the bar: pressing it unfolds the
   others around it with an animation (the most used ones closest), and the same chip, now an X, folds them again.
 - **Windows settings pages** by name (`bluetooth`, `wifi`, `sound`, `resolution`...).
 - `Ctrl+Enter` runs what is typed, like `Win+R`: `cmd`, `regedit`, `%appdata%`, `shell:startup` or a command with its
@@ -178,9 +183,9 @@ Ideas for later, in no particular order:
 - [ ] **Rooms:** connect two computers with Talis Files by a code and send files between them.
 - [ ] **Signed installers** (SignPath Foundation), so Windows trusts them.
 - [ ] **Scripting:** your own actions and panels written as code, for what settings cannot do.
-- [ ] **Compare folders** in split view: what is missing or changed.
+- [x] **Compare folders** in split view: what is missing or changed.
 - [ ] **Join and split PDFs** from the right click menu.
-- [ ] **Command palette:** one shortcut and type any action.
+- [x] **Command palette:** one shortcut and type any action.
 - [ ] **Open RAR without WinRAR**, with a pure-Rust reader. [rarchive](https://crates.io/crates/rarchive) is MIT
   licensed and could be a dependency; it is young, so it needs vetting first.
 - [ ] **Convert** from the right click menu: pictures, sound, video, documents and tables into other formats.
@@ -197,6 +202,7 @@ Ideas for later, in no particular order:
 |-----|--------|
 | `Enter` / `Alt+Enter` | Open / properties |
 | `Space` | Preview; pause in video and audio |
+| `Ctrl+Shift+P` | Command palette: any action or custom command by name |
 | `Esc` | Close the preview or dialog |
 | `Alt+←` `Alt+→` `Alt+↑` | Back, forward, up |
 | `Backspace` | Back |
@@ -269,19 +275,19 @@ through Windows, with your account or another one. SFTP is not supported yet on 
 
 ### Search filters
 While searching, or in a list of results, filters for **kind**, **size** and **date** narrow what is listed; each one
-opens a drop-down menu. *(0.4.0)* They can also be typed with the name: `kind:image`, `kind:pdf` (any extension), `>100mb`, `<1gb` or `date:week`.
+opens a drop-down menu. They can also be typed with the name: `kind:image`, `kind:pdf` (any extension), `>100mb`, `<1gb` or `date:week`.
 
-### Duplicate files *(0.4.0)*
+### Duplicate files
 **Find duplicates**, on a drive or on the empty space of a folder, lists the files with the same content, set by set.
 **Select the extra copies** keeps the oldest of each set; `Del` sends the rest to the recycle bin.
 
-### Folder vaults *(0.4.0)*
+### Folder vaults
 **New vault**, on the empty space of a folder, makes a folder whose files are encrypted with AES-256: no program can
 read them without the password. Files go in as encrypted copies, so the originals stay where they were. It locks when
 the window is closed, after 15 minutes without use or with **Lock vault**. A lost password cannot be recovered, and
 there is no recycle bin inside.
 
-### Commands in the address bar *(0.4.0)*
+### Commands in the address bar
 Type a program there, like `cmd`, `wt` or `code .`, and it runs in the open folder. A folder or file of that name wins.
 
 ### Make it yours
@@ -320,7 +326,7 @@ Type a program there, like `cmd`, `wt` or `code .`, and it runs in the open fold
   out. They carry no icon.
 - **Drag to other programs**, and **Eject** removable drives (right click the drive).
 
-## Linux (in progress)
+## Linux
 
 It runs on **KDE Plasma with Wayland**, the only desktop it has been tried on. Build it from the source (see the
 [suite's instructions](../../README.md#building-from-source)); `talis-files --setup` opens the installer, and the same
@@ -329,8 +335,10 @@ options are switches in **Settings** afterwards.
 - **Talis Launcher** with the **Super** key pressed alone (assigned through Plasma's shortcut service; taking the key
   away in Settings gives it back to Plasma's own Super), and the power actions of the launcher. In Settings you choose
   the monitor it opens on.
-- The **icon next to the clock** (a StatusNotifierItem, so it also appears in other desktops' trays): a click opens the
-  launcher.
+- The **icon in the tray** (a StatusNotifierItem, so it also appears in other desktops' trays): a click opens the
+  launcher and a right click its menu.
+- **Show in folder** of browsers and other programs opens Talis Files, with the default explorer on. **Open with** asks
+  through the desktop's own chooser.
 - **Network locations**: shared folders (`smb://`), **SFTP** and WebDAV, connected through KDE's `kio-fuse`.
 - **Video and audio preview** with `ffmpeg` (it has to be installed), the same player for every format it opens.
 - **Hidden** in a file's properties adds or takes off the dot at the start of its name, which is what hides a file on
@@ -344,8 +352,8 @@ options are switches in **Settings** afterwards.
 
 - [ ] **The Super key and the launcher shortcut on other desktops.** Only Plasma lets a program assign a global key by
   itself; on GNOME, X11 sessions and tiling compositors the launcher has to be bound by the user to `talis-files --launcher --show`.
-- [ ] The whole-computer search reads the NTFS index on Windows; on Linux it walks the folders, and what is created
-  after a walk shows up in the next one.
+- [ ] The whole-computer search reads the NTFS index on Windows; on Linux it walks the folders. What is created in
+  your personal folder and other disks shows at once; elsewhere, after the next walk.
 - [ ] Right click menus with the actions of other programs (7-Zip, Git, Share...) do not exist on Linux yet.
 
 ## Updates
