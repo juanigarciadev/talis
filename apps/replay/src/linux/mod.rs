@@ -184,7 +184,29 @@ fn new_file(kind: &str) -> std::io::Result<PathBuf> {
     Ok(free_name(&clips_folder()?, &name))
 }
 
+/// Goes on in a scope of its own, named after it. The desktop knows a program by the scope it runs in: opened from
+/// the launcher or a terminal, the recorder would be taken for them, and its shortcuts registered as theirs.
+fn own_scope() {
+    use std::os::unix::process::CommandExt as _;
+    let mine = format!("app-{}-", install::APP_ID);
+    if std::env::var_os("TALIS_REPLAY_SCOPED").is_some() || std::fs::read_to_string("/proc/self/cgroup").is_ok_and(|c| c.contains(&mine)) {
+        return;
+    }
+    let scope = |name: &str| {
+        let mut command = Command::new("systemd-run");
+        command.args(["--user", "--scope", "--quiet", "--collect", &format!("--unit={mine}{}{name}.scope", std::process::id())]);
+        command
+    };
+    // Tried first: once handed over to `systemd-run` there is no coming back if it cannot.
+    if let Ok(exe) = std::env::current_exe()
+        && scope("try").arg("true").status().is_ok_and(|s| s.success())
+    {
+        let _ = scope("").arg(exe).arg("--background").env("TALIS_REPLAY_SCOPED", "1").exec();
+    }
+}
+
 fn background() {
+    own_scope();
     let Some(path) = socket() else { return };
     if UnixStream::connect(&path).is_ok() {
         eprintln!("Talis Replay is already recording.");

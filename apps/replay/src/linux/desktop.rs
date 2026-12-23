@@ -79,6 +79,14 @@ pub fn apply_keys() {
     }
     for (name, label, written, _) in wanted(&config::current()) {
         let keys: Vec<i32> = qt_key(&written).into_iter().collect();
+        // Registered before under the name of whatever opened the recorder: a key has one owner, so it is freed.
+        for &key in &keys {
+            // One at a time: there may be several.
+            for _ in 0..8 {
+                let Some(other) = plasma_keys::holder(key, APP_ID).filter(|h| h.action == name && h.action_name == label) else { break };
+                plasma_keys::set_keys(&other.component, &other.action, &other.component_name, &other.action_name, &[]);
+            }
+        }
         if !plasma_keys::set_keys(APP_ID, name, super::install::APP, label, &keys) {
             eprintln!("The shortcut {written} could not be taken.");
         }
