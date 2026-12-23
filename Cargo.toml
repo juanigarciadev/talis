@@ -22,3 +22,5 @@ strip = true
 # gpui-component with the window shadow turned off on Linux (see vendor/gpui-component/src/window_border.rs).
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }
+# Linux windows that go full screen on the monitor they were opened for (see toggle_fullscreen in wayland/window.rs).
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }

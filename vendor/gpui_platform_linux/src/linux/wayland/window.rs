@@ -106,6 +106,8 @@ struct InProgressConfigure {
 }
 
 pub struct WaylandWindowState {
+    /// Talis: the monitor the window was opened for, until it first goes full screen.
+    fullscreen_output: Option<wl_output::WlOutput>,
     surface_state: WaylandSurfaceState,
     parent: Option<WaylandWindowStatePtr>,
     /// Child surfaces mapped to whether they block this window's input (dialogs
@@ -616,6 +618,7 @@ impl WaylandWindowState {
         }
 
         Ok(Self {
+            fullscreen_output: None,
             surface_state,
             parent,
             children: FxHashMap::default(),
@@ -865,7 +868,7 @@ impl WaylandWindow {
             &params,
             parent.clone(),
             popup_grab,
-            target_output,
+            target_output.clone(),
         )?;
 
         if let Some(fractional_scale_manager) = globals.fractional_scale_manager.as_ref() {
@@ -896,6 +899,8 @@ impl WaylandWindow {
             frame_loop: Rc::new(Cell::new(FrameLoop::Unconfigured)),
             frame_ping,
         });
+
+        this.0.state.borrow_mut().fullscreen_output = target_output;
 
         // Kick things off
         surface.commit();
@@ -2000,10 +2005,12 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn toggle_fullscreen(&self) {
+        let output = self.borrow_mut().fullscreen_output.take();
         let state = self.borrow();
         if let Some(toplevel) = state.surface_state.toplevel() {
             if !state.fullscreen {
-                toplevel.set_fullscreen(None);
+                // Talis: on the monitor asked for, not on whichever the compositor likes.
+                toplevel.set_fullscreen(output.as_ref());
             } else {
                 toplevel.unset_fullscreen();
             }
