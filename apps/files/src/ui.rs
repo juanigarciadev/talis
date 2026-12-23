@@ -32,6 +32,8 @@ use super::*;
 mod filters;
 mod finder;
 mod palette;
+mod save_dialog;
+pub use save_dialog::save_as;
 mod layout;
 mod network;
 mod picker;

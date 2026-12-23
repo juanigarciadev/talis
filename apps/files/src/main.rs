@@ -3224,6 +3224,8 @@ fn main() {
             }
             std::process::exit(i32::from(result.is_err()));
         }
+        // "Save as" of the other programs of the suite.
+        Some("--save-as") => return ui::save_as(args.get(1).map(PathBuf::from).unwrap_or_default()),
         Some("--launcher") => return launcher::run(),
         // For a shortcut set by hand in a desktop without the portal.
         #[cfg(not(windows))]
