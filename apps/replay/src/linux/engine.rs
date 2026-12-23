@@ -18,8 +18,9 @@ use std::{
 use gstreamer::{self as gst, prelude::*};
 use gstreamer_app::{AppSink, AppSinkCallbacks, AppSrc};
 
-use super::{apps, portal};
-use crate::config::Config;
+use super::{apps, portal, system};
+use crate::config::{Config, Place};
+use talis_shared::i18n::tr;
 
 /// An encoded piece, stamped with the time of the computer's clock, which every pipeline shares.
 #[derive(Clone)]
@@ -155,9 +156,9 @@ fn encoder(bitrate: u32, fps: u32) -> Result<String, String> {
 /// Where the pictures come from.
 enum Picture {
     Screen(portal::Screen),
-    /// A moving pattern, to try everything else without sharing a screen.
+    /// Moving patterns, as many as screens, to try everything else without sharing one.
     #[cfg(test)]
-    Pattern,
+    Pattern(u32),
 }
 
 impl Picture {
@@ -165,18 +166,40 @@ impl Picture {
         match self {
             Picture::Screen(screen) => screen.size,
             #[cfg(test)]
-            Picture::Pattern => (1920, 1080),
+            Picture::Pattern(screens) => (1920 * screens, 1080),
         }
     }
 
     fn source(&self, fps: u32) -> String {
         match self {
             // The desktop sends a picture when something changes: `keepalive-time` repeats the last one so the pace holds.
-            Picture::Screen(screen) => format!("pipewiresrc fd={} path={} do-timestamp=true keepalive-time={} resend-last=true", screen.fd.as_raw_fd(), screen.node, 1000 / fps),
+            Picture::Screen(screen) => {
+                let shown: Vec<(String, Place)> = screen.shown.iter().map(|s| (format!("pipewiresrc fd={} path={} do-timestamp=true keepalive-time={} resend-last=true", s.fd.as_raw_fd(), s.node, 1000 / fps), s.place)).collect();
+                compose(&shown, screen.size)
+            }
             #[cfg(test)]
-            Picture::Pattern => format!("videotestsrc is-live=true pattern=ball ! video/x-raw,format=BGRx,width=1920,height=1080,framerate={fps}/1"),
+            Picture::Pattern(screens) => {
+                let shown: Vec<(String, Place)> = (0..*screens).map(|i| (format!("videotestsrc is-live=true do-timestamp=true pattern={} ! video/x-raw,format=BGRx,width=1920,height=1080,framerate={fps}/1", if i == 0 { "ball" } else { "smpte" }), (1920 * i as i32, 0, 1920, 1080))).collect();
+                compose(&shown, self.size())
+            }
         }
     }
+}
+
+/// One source as it is; several drawn into one picture of `size` by the graphics card, each at its place.
+fn compose(sources: &[(String, Place)], (width, height): (u32, u32)) -> String {
+    if let [(only, _)] = sources {
+        return only.clone();
+    }
+    // It starts at the first picture, not at the zero of the clock.
+    let mut description = "vacompositor name=screens start-time-selection=first latency=100000000".to_owned();
+    for (i, (_, (x, y, w, h))) in sources.iter().enumerate() {
+        description += &format!(" sink_{i}::xpos={x} sink_{i}::ypos={y} sink_{i}::width={w} sink_{i}::height={h}");
+    }
+    for (i, (source, _)) in sources.iter().enumerate() {
+        description += &format!(" {source} ! queue max-size-buffers=4 leaky=downstream ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! screens.sink_{i}");
+    }
+    description + &format!(" screens. ! video/x-raw(memory:VAMemory),width={width},height={height}")
 }
 
 /// The screen, encoded, into an `appsink` called `video`.
@@ -345,7 +368,9 @@ pub struct Engine {
 impl Engine {
     pub fn start(config: Config, kept: Kept) -> Result<Engine, String> {
         gst::init().map_err(|e| e.to_string())?;
-        let screen = portal::open(config.cursor)?;
+        let screen = portal::open(config.cursor, &system::places(&config.monitors()), || {
+            super::card(tr("Share the screens to record", "Comparte las pantallas a grabar"), tr("Tick each of the chosen ones in the system dialog", "Marca cada una de las elegidas en el diálogo del sistema"), None)
+        })?;
         Engine::with(config, Picture::Screen(screen), kept)
     }
 
@@ -529,13 +554,27 @@ mod tests {
         gst::init().unwrap();
         let folder = std::env::var_os("TALIS_TEST_OUT").map_or_else(std::env::temp_dir, PathBuf::from);
         let config = Config { seconds: 30, fps: 60, record_same: false, record_height: 720, record_fps: 30, record_quality: crate::config::LOW, mic: true, tracks: true, ..Default::default() };
-        let mut engine = Engine::with(config, Picture::Pattern, Kept::default()).unwrap();
+        let mut engine = Engine::with(config, Picture::Pattern(1), Kept::default()).unwrap();
         std::thread::sleep(Duration::from_secs(12));
         let clip = folder.join("test-clip.mp4");
         engine.save(&clip, 5).unwrap();
         engine.record(&folder.join("test-recording.mp4")).unwrap();
         std::thread::sleep(Duration::from_secs(6));
         engine.stop_recording().unwrap();
+        assert!(std::fs::metadata(&clip).unwrap().len() > 10_000);
+    }
+
+    #[test]
+    #[ignore = "uses the graphics card"]
+    fn two_screens_are_recorded_as_one_picture() {
+        gst::init().unwrap();
+        let folder = std::env::var_os("TALIS_TEST_OUT").map_or_else(std::env::temp_dir, PathBuf::from);
+        let config = Config { seconds: 30, fps: 60, height: 0, audio: false, mic: false, ..Default::default() };
+        let engine = Engine::with(config, Picture::Pattern(2), Kept::default()).unwrap();
+        std::thread::sleep(Duration::from_secs(6));
+        assert_eq!(engine.broken(), None);
+        let clip = folder.join("test-screens.mp4");
+        engine.save(&clip, 5).unwrap();
         assert!(std::fs::metadata(&clip).unwrap().len() > 10_000);
     }
 

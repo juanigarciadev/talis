@@ -10,6 +10,7 @@ use gpui::{Focusable as _,
 use talis_shared::{
     controls,
     i18n::{tr, trf},
+    screens::{Screen, labels},
     theme::{self, Lucide, Palette, lucide},
     update,
 };
@@ -29,7 +30,6 @@ use crate::config::{self, Config};
 pub use crate::host::{autostarts, tell_recorder};
 use crate::host::{installed_mb, recording_state, set_autostart, using_now};
 use crate::Order;
-use crate::engine;
 use crate::library::{self, Library};
 
 #[cfg(windows)]
@@ -296,6 +296,34 @@ impl Settings {
         controls::segmented(id, items, active, p.accent, window, cx).rounded(px(9.0)).bg(rgb(p.field))
     }
 
+    /// Which monitors are recorded: any number of them, shown side by side as they are on the desk.
+    fn screens(&self, found: &[Screen], c: &Config, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let mut chosen: Vec<String> = c.monitors().into_iter().map(str::to_owned).collect();
+        chosen.retain(|id| found.iter().any(|s| s.name == *id));
+        // With nothing chosen, Windows records the main one; Linux, what was shared in the system dialog.
+        if chosen.is_empty() && cfg!(windows) {
+            chosen.extend(found.iter().filter(|s| s.main).map(|s| s.name.clone()));
+        }
+        let names = labels(found);
+        let checked: Vec<bool> = found.iter().map(|s| chosen.contains(&s.name)).collect();
+        let label: SharedString = match chosen.len() {
+            0 => tr("As shared with the system", "Lo compartido en el sistema").into(),
+            1 => found.iter().zip(&names).find(|(s, _)| chosen.contains(&s.name)).map(|(_, name)| name.clone()).unwrap_or_default().into(),
+            n => trf!("{} screens", "{} pantallas", n).into(),
+        };
+        let ids: Vec<String> = found.iter().map(|s| s.name.clone()).collect();
+        let view = cx.entity();
+        controls::select_many("screen", names.into_iter().map(SharedString::from).collect(), checked, label, 280.0, p, window, cx, move |i, _, cx| {
+            let mut now = chosen.clone();
+            match now.iter().position(|id| *id == ids[i]) {
+                Some(at) => drop(now.remove(at)),
+                None => now.push(ids[i].clone()),
+            }
+            let text = ids.iter().filter(|id| now.contains(id)).cloned().collect::<Vec<_>>().join(";");
+            view.update(cx, |this, cx| this.change(cx, |c| c.monitor = text));
+        })
+    }
+
     /// The first of `list` is the default, and its value is empty.
     #[allow(clippy::too_many_arguments)]
     fn picker(&self, id: &'static str, list: Vec<(String, String)>, chosen: String, set: fn(&mut Config, String), p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -425,9 +453,7 @@ impl Render for Settings {
         let rates = vec![("30".into(), 30), ("60".into(), 60)];
         let mut microphones = audio::microphones();
         microphones.insert(0, (String::new(), tr("Default", "Por defecto").to_owned()));
-        let found = engine::screens();
-        let mut screens: Vec<(String, String)> = vec![(String::new(), tr("Main", "Principal").to_owned())];
-        screens.extend(found.iter().map(|s| s.name.clone()).zip(engine::labels(&found)));
+        let found = crate::host::screens(cx);
         let encodings = vec![(tr("Fast", "Rápida").into(), 0), (tr("Quality", "Calidad").into(), 1)];
         let volumes = [50, 100, 150, 200].map(|v| (format!("{v}%").into(), v)).to_vec();
         let limits = [10, 50, 500].map(|v| (format!("{v} MB").into(), v)).to_vec();
@@ -447,8 +473,8 @@ impl Render for Settings {
             .child(div().max_w(px(220.0)).truncate().text_color(rgb(p.dim)).child(folder))
             .child(self.button("folder", tr("Change", "Cambiar").into(), &p).on_click(cx.listener(|this, _, _, cx| this.pick_folder(cx))));
 
-        let screen = crate::host::screen_size();
-        let screen = engine::screens().into_iter().find(|s| s.name == c.monitor).map_or(screen, |s| (s.width, s.height));
+        let chosen = crate::host::places(&c.monitors());
+        let screen = config::around(&chosen).map_or_else(crate::host::screen_size, |all| (all.2, all.3));
         let (width, height) = c.size(screen.0, screen.1);
         let memory = c.memory_mb(width, height);
         // What keeping the second shortcut's length costs over the first one's.
@@ -457,7 +483,7 @@ impl Render for Settings {
         let column = || div().flex().flex_col().flex_1().min_w_0().max_w(px(560.0)).px(px(20.0)).gap(px(2.0));
         let first = column()
             .child(heading(tr("Video", "Video"), &p))
-            .when(found.len() > 1, |d| d.child(row(Lucide::Monitor, tr("Screen to record", "Pantalla a grabar"), self.picker("screen", screens, c.monitor.clone(), |c, v| c.monitor = v, &p, window, cx), &p)))
+            .when(found.len() > 1, |d| d.child(row(Lucide::Monitor, tr("Screens to record", "Pantallas a grabar"), self.screens(&found, &c, &p, window, cx), &p)))
             .child(row(Lucide::Timer, tr("Clip length", "Duración del clip"), self.choose("seconds", durations, c.seconds, |c, v| c.seconds = v, &p, window, cx), &p))
             .child(row(Lucide::Gauge, tr("Quality", "Calidad"), self.choose("quality", qualities.clone(), c.quality, |c, v| c.quality = v, &p, window, cx), &p))
             .child(row(Lucide::Monitor, tr("Resolution", "Resolución"), self.choose("height", sizes.clone(), c.height, |c, v| c.height = v, &p, window, cx), &p))

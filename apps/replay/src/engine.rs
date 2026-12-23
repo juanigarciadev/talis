@@ -187,7 +187,7 @@ fn trim(ring: &mut VecDeque<Packet>, keep: i64) {
     }
 }
 
-pub use talis_shared::screens::{Screen, labels};
+pub use talis_shared::screens::Screen;
 
 unsafe fn outputs() -> Result<Vec<(IDXGIAdapter1, IDXGIOutput1, DXGI_OUTPUT_DESC)>> {
     unsafe {
@@ -307,13 +307,151 @@ unsafe fn device(adapter: &IDXGIAdapter1) -> Result<(ID3D11Device, ID3D11DeviceC
     }
 }
 
-/// The chosen monitor, or the main one when none was chosen or the chosen one is not there.
-unsafe fn chosen(name: &str) -> Result<(IDXGIAdapter1, IDXGIOutput1)> {
+/// The chosen monitors that are there, or the main one when none was chosen or none of them is.
+unsafe fn chosen(names: &[&str]) -> Result<Vec<(IDXGIAdapter1, IDXGIOutput1)>> {
     unsafe {
         let mut all = outputs()?;
-        let at = all.iter().position(|o| screen(&o.2).name == name).or_else(|| all.iter().position(|o| screen(&o.2).main)).ok_or(E_FAIL)?;
-        let (adapter, output, _) = all.swap_remove(at);
-        Ok((adapter, output))
+        let there = all.iter().any(|o| names.contains(&screen(&o.2).name.as_str()));
+        all.retain(|o| {
+            let found = screen(&o.2);
+            if there { names.contains(&found.name.as_str()) } else { found.main }
+        });
+        if all.is_empty() {
+            return Err(E_FAIL.into());
+        }
+        Ok(all.into_iter().map(|(adapter, output, _)| (adapter, output)).collect())
+    }
+}
+
+/// Where each monitor is, by what Windows calls its output.
+pub fn places() -> Vec<(String, config::Place)> {
+    unsafe {
+        outputs()
+            .map(|all| {
+                all.iter()
+                    .map(|o| {
+                        let found = screen(&o.2);
+                        (found.name, place(o.2.DesktopCoordinates))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+fn place(at: RECT) -> config::Place {
+    (at.left, at.top, (at.right - at.left) as u32, (at.bottom - at.top) as u32)
+}
+
+/// One of the monitors being recorded, and what brings its picture to where all of them are put together.
+struct Feed {
+    output: IDXGIOutput1,
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    duplication: Option<IDXGIOutputDuplication>,
+    first: DXGI_OUTDUPL_DESC,
+    at: config::Place,
+    /// Its corner in the picture of them all.
+    corner: (u32, u32),
+    /// Only for a rotated one: what turns it, and the picture already upright.
+    turner: Option<(Turner, ID3D11Texture2D)>,
+    /// Only for one that hangs from another graphics card: where that card leaves a frame for the processor to
+    /// read, and the copy of it on this one.
+    carried: Option<(ID3D11Texture2D, ID3D11Texture2D)>,
+}
+
+impl Feed {
+    unsafe fn new(main: &ID3D11Device, main_context: &ID3D11DeviceContext, main_card: LUID, adapter: &IDXGIAdapter1, output: IDXGIOutput1, (left, top): (i32, i32)) -> Result<Feed> {
+        unsafe {
+            let at = place(output.GetDesc()?.DesktopCoordinates);
+            let card = adapter.GetDesc1()?.AdapterLuid;
+            let same = (card.LowPart, card.HighPart) == (main_card.LowPart, main_card.HighPart);
+            // A monitor is duplicated by a device of its own card.
+            let (device, context) = match same {
+                true => (main.clone(), main_context.clone()),
+                false => device(adapter)?,
+            };
+            let duplication = output.DuplicateOutput(&device)?;
+            let first = duplication.GetDesc();
+            let (width, height) = (at.2, at.3);
+            let turn = match first.Rotation {
+                DXGI_MODE_ROTATION_ROTATE90 => Some(D3D11_VIDEO_PROCESSOR_ROTATION_90),
+                DXGI_MODE_ROTATION_ROTATE180 => Some(D3D11_VIDEO_PROCESSOR_ROTATION_180),
+                DXGI_MODE_ROTATION_ROTATE270 => Some(D3D11_VIDEO_PROCESSOR_ROTATION_270),
+                _ => None,
+            };
+            let turner = match turn {
+                Some(rotation) => {
+                    let upright = texture(main, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 0)?;
+                    Some((Turner::new(main, main_context, &upright, rotation, (width, height))?, upright))
+                }
+                None => None,
+            };
+            let carried = match same {
+                true => None,
+                false => {
+                    // The picture as the duplication gives it: not yet turned.
+                    let (w, h) = (first.ModeDesc.Width, first.ModeDesc.Height);
+                    let desc = D3D11_TEXTURE2D_DESC {
+                        Width: w,
+                        Height: h,
+                        MipLevels: 1,
+                        ArraySize: 1,
+                        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                        Usage: D3D11_USAGE_STAGING,
+                        CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                        ..Default::default()
+                    };
+                    let mut staging = None;
+                    device.CreateTexture2D(&desc, None, Some(&mut staging))?;
+                    Some((staging.ok_or(E_FAIL)?, texture(main, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, 0)?))
+                }
+            };
+            let corner = ((at.0 - left) as u32, (at.1 - top) as u32);
+            Ok(Feed { output, device, context, duplication: Some(duplication), first, at, corner, turner, carried })
+        }
+    }
+
+    /// Puts a new picture of its monitor in `all`. Whether there was one.
+    unsafe fn take(&mut self, main: &ID3D11DeviceContext, all: &ID3D11Texture2D) -> Result<bool> {
+        unsafe {
+            let Some(duplication) = &self.duplication else { return Ok(false) };
+            let (mut info, mut resource) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
+            match duplication.AcquireNextFrame(0, &mut info, &mut resource) {
+                Ok(()) => {
+                    let new = info.LastPresentTime != 0;
+                    if new {
+                        let mut desktop: ID3D11Texture2D = resource.ok_or(E_FAIL)?.cast()?;
+                        if let Some((staging, here)) = &self.carried {
+                            self.context.CopyResource(staging, &desktop);
+                            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                            self.context.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                            main.UpdateSubresource(here, 0, None, mapped.pData, mapped.RowPitch, 0);
+                            self.context.Unmap(staging, 0);
+                            desktop = here.clone();
+                        }
+                        let seen = match &self.turner {
+                            Some((turner, upright)) => {
+                                turner.stand(main, &desktop)?;
+                                upright
+                            }
+                            None => &desktop,
+                        };
+                        main.CopySubresourceRegion(all, 0, self.corner.0, self.corner.1, 0, seen, 0, None);
+                    }
+                    if duplication.ReleaseFrame().is_err() {
+                        self.duplication = None;
+                    }
+                    Ok(new)
+                }
+                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => Ok(false),
+                Err(_) => {
+                    self.duplication = None;
+                    Ok(false)
+                }
+            }
+        }
     }
 }
 
@@ -596,14 +734,18 @@ impl Line {
 
 unsafe fn session(requests: &Receiver<Command>, heard: &[(Source, Heard)]) -> Result<()> {
     unsafe {
-        let (adapter, output) = chosen(&config::current().monitor)?;
-        // Where it is on the desktop: the pointer is placed from there.
-        let origin = output.GetDesc()?.DesktopCoordinates;
+        let monitors = chosen(&config::current().monitors())?;
+        // The first one's card puts the pictures together and, if it can, compresses them.
+        let adapter = monitors[0].0.clone();
         let (device, context) = device(&adapter)?;
-        let mut duplication = Some(output.DuplicateOutput(&device)?);
-        let first = duplication.as_ref().ok_or(E_FAIL)?.GetDesc();
-        // The size as it is seen on the desktop.
-        let (width, height) = ((origin.right - origin.left) as u32, (origin.bottom - origin.top) as u32);
+        let at = monitors.iter().map(|(_, output)| Ok(place(output.GetDesc()?.DesktopCoordinates))).collect::<Result<Vec<_>>>()?;
+        // The rectangle that holds them all: the pointer is placed from its corner.
+        let (left, top, width, height) = config::around(&at).ok_or(E_FAIL)?;
+        let card = adapter.GetDesc1()?.AdapterLuid;
+        let mut feeds = Vec::new();
+        for (from, output) in monitors {
+            feeds.push(Feed::new(&device, &context, card, &from, output, (left, top))?);
+        }
         let settings = config::current();
         let wanted_to_record = settings.recording();
         // The loop goes at the faster of the two paces.
@@ -611,24 +753,17 @@ unsafe fn session(requests: &Receiver<Command>, heard: &[(Source, Heard)]) -> Re
         // Of two graphics cards the monitor's may not be able to compress: the main one then does it.
         let other = match compresses(&adapter, adapter.GetDesc1()?.AdapterLuid) {
             true => None,
-            false => Some(chosen("")?.0),
+            false => Some(chosen(&[])?.remove(0).0),
         };
 
-        // The latest desktop picture: repeated while nothing changes.
+        // The latest desktop picture: repeated while nothing changes. Black where no monitor is.
         let last = texture(&device, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 0)?;
+        let black = vec![0u8; (width * height * 4) as usize];
+        context.UpdateSubresource(&last, 0, None, black.as_ptr().cast(), width * 4, 0);
+        drop(black);
         // The same with the pointer on top, which GDI draws on a small square.
         let composed = texture(&device, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 0)?;
         let patch = texture(&device, pointer::PATCH, pointer::PATCH, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_RESOURCE_MISC_GDI_COMPATIBLE.0 as u32)?;
-        let turn = match first.Rotation {
-            DXGI_MODE_ROTATION_ROTATE90 => Some(D3D11_VIDEO_PROCESSOR_ROTATION_90),
-            DXGI_MODE_ROTATION_ROTATE180 => Some(D3D11_VIDEO_PROCESSOR_ROTATION_180),
-            DXGI_MODE_ROTATION_ROTATE270 => Some(D3D11_VIDEO_PROCESSOR_ROTATION_270),
-            _ => None,
-        };
-        let turner = match turn {
-            Some(rotation) => Some(Turner::new(&device, &context, &last, rotation, (width, height))?),
-            None => None,
-        };
         let mut clips = Line::new(&adapter, other.as_ref(), &device, &context, &composed, (width, height), &settings, 0)?;
 
         let (start, epoch) = (Instant::now(), audio::now());
@@ -664,48 +799,30 @@ unsafe fn session(requests: &Receiver<Command>, heard: &[(Source, Heard)]) -> Re
                 }
             }
 
-            // Lost on lock screens and full screen switches: ask again, keeping what is in memory.
-            if duplication.is_none() && slot % (tick as i64 / 4) == 0 {
-                duplication = output.DuplicateOutput(&device).ok();
-                if let Some(d) = &duplication {
-                    let now = d.GetDesc();
-                    if (now.ModeDesc.Width, now.ModeDesc.Height, now.Rotation) != (first.ModeDesc.Width, first.ModeDesc.Height, first.Rotation) {
-                        return Ok(());
-                    }
-                }
-            }
-            if let Some(d) = &duplication {
-                let (mut info, mut resource) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
-                match d.AcquireNextFrame(0, &mut info, &mut resource) {
-                    Ok(()) => {
-                        if info.LastPresentTime != 0 {
-                            let desktop: ID3D11Texture2D = resource.ok_or(E_FAIL)?.cast()?;
-                            match &turner {
-                                Some(turner) => turner.stand(&context, &desktop)?,
-                                None => context.CopyResource(&last, &desktop),
-                            }
-                            clips.dirty = true;
-                            if let Some(line) = &mut own {
-                                line.dirty = true;
-                            }
-                        }
-                        if d.ReleaseFrame().is_err() {
-                            duplication = None;
+            for feed in &mut feeds {
+                // Lost on lock screens and full screen switches: ask again, keeping what is in memory.
+                if feed.duplication.is_none() && slot % (tick as i64 / 4) == 0 {
+                    feed.duplication = feed.output.DuplicateOutput(&feed.device).ok();
+                    if let Some(d) = &feed.duplication {
+                        let (now, first) = (d.GetDesc(), feed.first);
+                        if (now.ModeDesc.Width, now.ModeDesc.Height, now.Rotation) != (first.ModeDesc.Width, first.ModeDesc.Height, first.Rotation) {
+                            return Ok(());
                         }
                     }
-                    Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {}
-                    Err(_) => duplication = None,
                 }
-            }
-            // A new size needs a new session; this is how a lost output reports it too.
-            if slot % tick as i64 == 0 {
-                let at = output.GetDesc()?.DesktopCoordinates;
-                if (at.right - at.left, at.bottom - at.top) != (width as i32, height as i32) || (at.left, at.top) != (origin.left, origin.top) {
+                if feed.take(&context, &last)? {
+                    clips.dirty = true;
+                    if let Some(line) = &mut own {
+                        line.dirty = true;
+                    }
+                }
+                // A new size needs a new session; this is how a lost output reports it too.
+                if slot % tick as i64 == 0 && place(feed.output.GetDesc()?.DesktopCoordinates) != feed.at {
                     return Ok(());
                 }
             }
 
-            let shown = config::current().cursor.then(pointer::current).flatten().map(|p| p.from(origin.left, origin.top));
+            let shown = config::current().cursor.then(pointer::current).flatten().map(|p| p.from(left, top));
             if shown != drawn {
                 clips.dirty = true;
                 if let Some(line) = &mut own {

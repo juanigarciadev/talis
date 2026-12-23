@@ -54,6 +54,7 @@ windows = { version = "0.62", features = [
 gstreamer = "0.25"
 gstreamer-app = "0.25"
 # The desktop hands over the screen through its portal.
+uuid = { version = "1", default-features = false, features = ["v5"] }
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "screencast", "global_shortcuts"] }
 futures = "0.3"
 libc = "0.2"

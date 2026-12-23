@@ -80,6 +80,16 @@ pub fn reload() -> bool {
 /// Windows answers at once: nothing is asked apart.
 pub fn poll() {}
 
+/// The monitors that can be recorded.
+pub fn screens(_: &gpui::App) -> Vec<talis_shared::screens::Screen> {
+    crate::engine::screens()
+}
+
+/// Where each of the chosen monitors that are connected is.
+pub fn places(chosen: &[&str]) -> Vec<crate::config::Place> {
+    crate::engine::places().into_iter().filter(|(name, _)| chosen.contains(&name.as_str())).map(|(_, place)| place).collect()
+}
+
 pub fn screen_size() -> (u32, u32) {
     unsafe { (GetSystemMetrics(SM_CXSCREEN) as u32, GetSystemMetrics(SM_CYSCREEN) as u32) }
 }

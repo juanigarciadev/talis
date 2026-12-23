@@ -3,7 +3,8 @@
 use std::{path::PathBuf, process::Command};
 
 use super::{install, tell};
-use crate::Order;
+use crate::{Order, config::Place};
+use talis_shared::screens::Screen;
 
 pub fn autostarts() -> bool {
     install::autostart().is_ok_and(|file| file.is_file())
@@ -117,6 +118,42 @@ fn microphones_in(list: &str) -> Vec<(String, String)> {
         }
     }
     found
+}
+
+/// The monitors that can be recorded, from left to right. Each is known by where it is and how big, which is all the
+/// system's sharing says of what it hands over.
+pub fn screens(cx: &gpui::App) -> Vec<Screen> {
+    let titles = talis_shared::screens::titles();
+    let mut found: Vec<(Place, Screen)> = cx
+        .displays()
+        .iter()
+        .map(|d| {
+            let b = d.bounds();
+            let place = (f32::from(b.origin.x) as i32, f32::from(b.origin.y) as i32, f32::from(b.size.width) as u32, f32::from(b.size.height) as u32);
+            // GPUI identifies a monitor by its connector, and so does the list of their names.
+            let title = d.uuid().ok().and_then(|id| titles.iter().find(|(output, _)| uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_DNS, output.as_bytes()) == id)).map(|(_, title)| title.clone()).unwrap_or_default();
+            (place, Screen { name: id_of(place), title, width: place.2, height: place.3, main: false })
+        })
+        .collect();
+    found.sort_by_key(|(place, _)| (place.0, place.1));
+    found.into_iter().map(|(_, screen)| screen).collect()
+}
+
+/// How a monitor is kept in the settings.
+fn id_of((x, y, w, h): Place) -> String {
+    format!("{x},{y},{w}x{h}")
+}
+
+pub fn place_of(id: &str) -> Option<Place> {
+    let (x, rest) = id.split_once(',')?;
+    let (y, size) = rest.split_once(',')?;
+    let (w, h) = size.split_once('x')?;
+    Some((x.parse().ok()?, y.parse().ok()?, w.parse().ok()?, h.parse().ok()?))
+}
+
+/// Where each of the chosen monitors is.
+pub fn places(chosen: &[&str]) -> Vec<Place> {
+    chosen.iter().filter_map(|id| place_of(id)).collect()
 }
 
 /// The size of the screen being recorded, as the recorder says; 1080p if it is not running.

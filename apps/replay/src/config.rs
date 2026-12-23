@@ -16,6 +16,21 @@ pub const HIGH: u32 = 2;
 /// Memory the capture and the encoder take before keeping anything, as measured at 1080p.
 const BASE_MB: f64 = 90.0;
 
+/// The widest picture H.264 hardware takes.
+const WIDEST: u32 = 4096;
+
+/// Where a monitor is on the desktop and how big: left, top, width, height.
+pub type Place = (i32, i32, u32, u32);
+
+/// The rectangle that holds all of them.
+pub fn around(places: &[Place]) -> Option<Place> {
+    let left = places.iter().map(|p| p.0).min()?;
+    let top = places.iter().map(|p| p.1).min()?;
+    let right = places.iter().map(|p| p.0 + p.2 as i32).max()?;
+    let bottom = places.iter().map(|p| p.1 + p.3 as i32).max()?;
+    Some((left, top, (right - left) as u32, (bottom - top) as u32))
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Config {
     pub seconds: u32,
@@ -140,11 +155,23 @@ impl Config {
     pub fn size(&self, width: u32, height: u32) -> (u32, u32) {
         // The short side is what is named, so that a tall screen is not squeezed.
         let short = width.min(height);
-        if self.height == 0 || self.height >= short {
-            return (width, height);
+        let (width, height) = match self.height == 0 || self.height >= short {
+            true => (width, height),
+            false => {
+                let scale = |side: u32| (u64::from(side) * u64::from(self.height) / u64::from(short)) as u32 & !1;
+                (scale(width), scale(height))
+            }
+        };
+        // Several monitors side by side may be wider than a graphics card compresses H.264.
+        match width > WIDEST {
+            true => (WIDEST, (u64::from(height) * u64::from(WIDEST) / u64::from(width)) as u32 & !1),
+            false => (width, height),
         }
-        let scale = |side: u32| (u64::from(side) * u64::from(self.height) / u64::from(short)) as u32 & !1;
-        (scale(width), scale(height))
+    }
+
+    /// The monitors chosen to be recorded, as `monitor` keeps them; none for the default.
+    pub fn monitors(&self) -> Vec<&str> {
+        self.monitor.split(';').filter(|m| !m.is_empty()).collect()
     }
 
     /// Bits a second of video for a recording of that size.
@@ -223,6 +250,16 @@ pub fn save(config: &Config) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn several_monitors_are_recorded_as_one_picture_that_can_be_compressed() {
+        assert_eq!(around(&[(1920, 0, 1920, 1080), (0, 200, 1920, 1080)]), Some((0, 0, 3840, 1280)));
+        assert_eq!(around(&[]), None);
+        let c = Config { height: 0, monitor: "a;b;".into(), ..Default::default() };
+        assert_eq!(c.monitors(), ["a", "b"]);
+        assert_eq!(c.size(3840, 1080), (3840, 1080));
+        assert_eq!(c.size(5760, 1080), (4096, 768));
+    }
 
     #[test]
     fn settings_survive_the_file_and_nonsense_keeps_defaults() {

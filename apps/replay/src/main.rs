@@ -29,15 +29,6 @@ mod audio {
     pub use crate::host::microphones;
 }
 #[cfg(not(windows))]
-mod engine {
-    pub use talis_shared::screens::{Screen, labels};
-
-    /// The desktop asks which screen to share: there is no list to choose from here.
-    pub fn screens() -> Vec<Screen> {
-        Vec::new()
-    }
-}
-#[cfg(not(windows))]
 mod save {
     pub use crate::mark::sources;
 
