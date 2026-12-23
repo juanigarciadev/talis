@@ -39,7 +39,7 @@ impl Drop for Unlocked {
 }
 
 pub fn temp_root() -> PathBuf {
-    std::env::temp_dir().join(format!("talis-vault-open-{}", std::process::id()))
+    talis_shared::fsx::private_temp().join(format!("talis-vault-open-{}", std::process::id()))
 }
 
 /// Whether a folder is shown as a vault: by its extension, which the window then hides.

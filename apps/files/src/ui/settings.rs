@@ -743,7 +743,7 @@ impl Explorer {
         let color_name = theme::ACCENTS.iter().find(|a| using == Some(a.id)).map_or(tr("Your own color (adjusted so it can be read)", "Color propio (ajustado para que se lea)"), |a| tr(a.name.0, a.name.1));
         let label = |title: &'static str, hint: &'static str| div().flex().flex_col().child(div().text_size(px(13.5)).child(title)).child(div().text_size(px(12.0)).text_color(rgb(p.dim)).child(hint));
         self.card(tr("Theme and color", "Tema y color"), "", p)
-            .child(label(tr("Theme", "Tema"), tr("System follows Windows.", "Sistema sigue al de Windows.")))
+            .child(label(tr("Theme", "Tema"), if cfg!(windows) { tr("System follows Windows.", "Sistema sigue al de Windows.") } else { tr("System follows the desktop.", "Sistema sigue al del escritorio.") }))
             .child(cards)
             .child(label(tr("Dark theme level", "Nivel del tema oscuro"), tr("How dark the surfaces are. Black suits OLED screens.", "Qué tan oscuras son las superficies. Negro va bien con pantallas OLED.")))
             .child(depths)

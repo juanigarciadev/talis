@@ -1,5 +1,6 @@
 //! Disk operations. None overwrites an existing file.
 
+use talis_shared::fsx::same_entry;
 use crate::i18n::{tr, trf};
 use sha2::{Digest, Sha256};
 use std::{
@@ -524,7 +525,9 @@ pub fn transfer(
 }
 
 fn check_name(name: &str) -> io::Result<()> {
-    if name.trim().is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':']) {
+    // What separates folders or drives: on Linux, only the slash.
+    let reserved: &[char] = if cfg!(windows) { &['/', '\\', ':'] } else { &['/'] };
+    if name.trim().is_empty() || name == "." || name == ".." || name.contains(reserved) {
         return Err(io::Error::other(tr("invalid name", "nombre no válido")));
     }
     Ok(())
@@ -534,10 +537,7 @@ pub fn rename(src: &Path, name: &str) -> io::Result<()> {
     check_name(name)?;
     let dst = src.with_file_name(name);
     // fs::rename replaces the destination; only allowed if it is the same file (case change).
-    let same = src.file_name().is_some_and(|old| {
-        old.to_string_lossy().to_lowercase() == name.to_lowercase()
-    });
-    if !same && taken(&dst) {
+    if taken(&dst) && !same_entry(src, &dst) {
         return Err(io::Error::other(tr("an item with that name already exists", "ya existe un elemento con ese nombre")));
     }
     fs::rename(src, dst)
@@ -575,10 +575,9 @@ pub fn bulk_rename(paths: &[PathBuf], pattern: &str) -> (Vec<(PathBuf, PathBuf)>
     let mut seen = std::collections::HashSet::new();
     for (old, name) in &plan {
         let new = old.with_file_name(name);
-        let own = old
-            .file_name()
-            .is_some_and(|n| n.to_string_lossy().to_lowercase() == name.to_lowercase());
-        if check_name(name).is_err() || !seen.insert(name.to_lowercase()) || (!own && taken(&new)) {
+        // Two new names that only differ in capitals are one file on Windows and two elsewhere.
+        let key = if cfg!(windows) { name.to_lowercase() } else { name.clone() };
+        if check_name(name).is_err() || !seen.insert(key) || (taken(&new) && !same_entry(old, &new)) {
             let why = trf!("Nothing was renamed: «{name}» is invalid or already exists.", "No se ha renombrado nada: «{name}» no es válido o ya existe.");
             return (Vec::new(), vec![why]);
         }
@@ -829,6 +828,9 @@ mod tests {
 
     #[test]
     fn bulk_rename_is_all_or_nothing() {
+        // The characters only Windows forbids.
+        assert!(check_name("a/b").is_err() && check_name("..").is_err());
+        assert_eq!(check_name("reunión 14:30 \\ notas").is_ok(), cfg!(not(windows)));
         let root = scratch("batch");
         let paths = [root.join("a.txt"), root.join("b.txt")];
         for p in &paths {

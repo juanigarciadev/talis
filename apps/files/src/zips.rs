@@ -428,7 +428,7 @@ pub fn compress(paths: &[PathBuf], target: &Path, progress: &Progress) -> io::Re
 }
 
 pub fn temp_root() -> PathBuf {
-    std::env::temp_dir().join(format!("talis-zip-{}", std::process::id()))
+    talis_shared::fsx::private_temp().join(format!("talis-zip-{}", std::process::id()))
 }
 
 /// Extracts to a new temporary folder, to open, preview or copy.

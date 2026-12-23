@@ -967,11 +967,61 @@ const KNOWN: [(Lucide, (&str, &str), &str); 7] = [
 
 fn known_path(folder: &str) -> Option<PathBuf> {
     let home = std::env::home_dir()?;
-    Some(if folder.is_empty() { home } else { home.join(folder) })
+    if folder.is_empty() {
+        return Some(home);
+    }
+    // On Linux these folders are called in the user's language, as the desktop wrote down.
+    #[cfg(not(windows))]
+    if let Some(named) = user_dir(&user_dirs(), folder, &home) {
+        return Some(named);
+    }
+    Some(home.join(folder))
+}
+
+/// `~/.config/user-dirs.dirs`, read once.
+#[cfg(not(windows))]
+fn user_dirs() -> &'static str {
+    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TEXT.get_or_init(|| {
+        let base = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| Some(std::env::home_dir()?.join(".config")));
+        base.and_then(|base| fs::read_to_string(base.join("user-dirs.dirs")).ok()).unwrap_or_default()
+    })
+}
+
+/// The folder that text gives to "Downloads", "Pictures"... `None` if it names none (or the home, which means none).
+#[cfg(not(windows))]
+fn user_dir(text: &str, folder: &str, home: &Path) -> Option<PathBuf> {
+    let key = match folder {
+        "Downloads" => "DOWNLOAD".to_owned(),
+        other => other.to_uppercase(),
+    };
+    let start = format!("XDG_{key}_DIR=");
+    let value = text.lines().find_map(|line| line.trim().strip_prefix(&start))?.trim_matches('"');
+    let path = match value.strip_prefix("$HOME") {
+        Some(rest) => home.join(rest.trim_start_matches('/')),
+        None => PathBuf::from(value),
+    };
+    (path.is_absolute() && path != home).then_some(path)
 }
 
 fn default_favorites() -> Vec<PathBuf> {
     KNOWN.iter().filter_map(|k| known_path(k.2)).filter(|p| p.is_dir()).collect()
+}
+
+/// A list of favorites saved on Linux before the folders were looked for by their name in the user's language does not
+/// have them: they are added, once (`userdirs=1` says it was done). What was taken out stays out.
+fn add_user_folders(saved: &str, favorites: &mut Vec<PathBuf>) {
+    if cfg!(windows) || saved.lines().any(|l| l == "userdirs=1") {
+        return;
+    }
+    let home = std::env::home_dir().unwrap_or_default();
+    for (.., english) in KNOWN.iter().filter(|k| !k.2.is_empty()) {
+        let Some(path) = known_path(english).filter(|p| *p != home.join(english) && p.is_dir()) else { continue };
+        let removed = saved.lines().any(|l| l.strip_prefix("removed=").is_some_and(|r| Path::new(r) == path));
+        if !removed && !favorites.contains(&path) {
+            favorites.push(path);
+        }
+    }
 }
 
 /// Icon and name of a favorite: the default ones have their own, the rest is a folder.
@@ -1364,7 +1414,7 @@ impl App {
         for path in &self.tray {
             text += &format!("tray={}\n", path.display());
         }
-        text += "favorites=1\n";
+        text += "favorites=1\nuserdirs=1\n";
         for path in &self.favorites {
             text += &format!("favorite={}\n", path.display());
         }
@@ -1408,7 +1458,8 @@ impl App {
                 _ => {}
             }
         }
-        if let Some(favorites) = favorites {
+        if let Some(mut favorites) = favorites {
+            add_user_folders(saved, &mut favorites);
             self.favorites = favorites;
             self.places = places(&self.favorites);
         }
@@ -3097,13 +3148,19 @@ fn main() {
     // `--new-window` forces a separate one.
     if !args.iter().any(|a| a == "--new-window") && !system::first_instance() {
         let folder = args.iter().find(|a| !a.starts_with("--")).map_or("", String::as_str);
-        if system::forward(folder) {
+        // The one that is open runs somewhere else: a relative path is told whole.
+        let folder = match std::path::absolute(folder) {
+            Ok(whole) if Path::new(folder).exists() => whole.display().to_string(),
+            _ => folder.to_owned(),
+        };
+        if system::forward(&folder) {
             return;
         }
     }
     if let Some(dir) = config::file().parent() {
         talis_shared::log::init(dir);
     }
+    talis_shared::fsx::sweep(&["talis-vault-open-", "talis-zip-"]);
     ui::run(false);
     // What was extracted from ZIPs to open or copy.
     let _ = fs::remove_dir_all(zips::temp_root());
@@ -3112,6 +3169,18 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(windows))]
+    #[test]
+    fn user_folders_go_by_the_name_the_desktop_gave_them() {
+        use std::path::{Path, PathBuf};
+        let text = "# comment\nXDG_DOWNLOAD_DIR=\"$HOME/Descargas\"\nXDG_PICTURES_DIR=\"/data/Imágenes\"\nXDG_MUSIC_DIR=\"$HOME/\"\n";
+        let at = |folder| super::user_dir(text, folder, Path::new("/home/ana"));
+        assert_eq!(at("Downloads"), Some(PathBuf::from("/home/ana/Descargas")));
+        assert_eq!(at("Pictures"), Some(PathBuf::from("/data/Imágenes")));
+        // Set to the home, or not set: none.
+        assert_eq!((at("Music"), at("Videos")), (None, None));
+    }
+
     use super::*;
 
     #[test]

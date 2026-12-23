@@ -22,7 +22,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(windows)]
 use notify::Watcher as _;
 
 use crate::{Entry, extras};
@@ -266,7 +265,6 @@ fn words(text: &str) -> (Vec<String>, Vec<String>) {
 type Fresh = Arc<Mutex<HashSet<PathBuf>>>;
 
 /// Cap on what is remembered between walks, and on what is read from a folder that arrives whole.
-#[cfg(windows)]
 const MAX_FRESH: usize = 100_000;
 
 /// Records in `fresh` what appears under `roots` while the watcher lives.
@@ -313,11 +311,106 @@ fn watch_new(roots: &[PathBuf], fresh: &Fresh) -> Option<notify::RecommendedWatc
     Some(watcher)
 }
 
-/// Listening to a whole disk would take one watch for each folder of it (`inotify`, a few thousand at most, shared
-/// with every other program): too much to ask. What is created between two walks shows up in the next one.
+/// The most folders listened to: listening takes one `inotify` watch for each, shared with every other program.
 #[cfg(not(windows))]
-fn watch_new(_roots: &[PathBuf], _fresh: &Fresh) -> Option<notify::RecommendedWatcher> {
-    None
+const MAX_WATCHED: usize = 32_768;
+
+/// What keeps the new files coming while it lives.
+#[cfg(not(windows))]
+struct Watching(mpsc::Sender<Option<notify::Event>>);
+
+#[cfg(not(windows))]
+impl Drop for Watching {
+    fn drop(&mut self) {
+        // The watcher holds a sender too: the thread does not notice by itself that nobody is left.
+        let _ = self.0.send(None);
+    }
+}
+
+/// Listening to a whole disk would take too many watches, so what is listened to is where the user's files are: the
+/// personal folder and the other disks, without what is hidden or made by building programs. What is created
+/// elsewhere shows up in the next walk.
+#[cfg(not(windows))]
+fn watch_new(roots: &[PathBuf], fresh: &Fresh) -> Option<Watching> {
+    let (send, events) = mpsc::channel();
+    let notices = send.clone();
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        use notify::{EventKind, event::ModifyKind};
+        let Ok(event) = event else { return };
+        if matches!(event.kind, EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))) {
+            let _ = notices.send(Some(event));
+        }
+    })
+    .ok()?;
+    let home = std::env::home_dir();
+    // A disk that holds the personal folder is the system's: only that folder of it.
+    let disks = roots.iter().filter(|root| !root.starts_with("/boot") && !home.as_ref().is_some_and(|home| home.starts_with(root)));
+    let tops: Vec<PathBuf> = home.clone().into_iter().chain(disks.cloned()).collect();
+    let allowed = fs::read_to_string("/proc/sys/fs/inotify/max_user_watches").ok().and_then(|n| n.trim().parse::<usize>().ok());
+    let limit = allowed.map_or(8192, |n| n / 4).min(MAX_WATCHED);
+    let fresh = fresh.clone();
+    std::thread::spawn(move || {
+        let mut watched = HashSet::new();
+        // shortcut: past the limit, the rest waits for the next walk.
+        for top in tops {
+            listen(&mut watcher, &mut watched, limit, top, None);
+        }
+        for event in events {
+            let Some(event) = event else { return };
+            for path in event.paths {
+                let Ok(meta) = fs::symlink_metadata(&path) else {
+                    // Gone: its watches ended with it, and no longer count.
+                    if watched.remove(&path) {
+                        watched.retain(|dir: &PathBuf| !dir.starts_with(&path));
+                    }
+                    continue;
+                };
+                if meta.is_dir() && !unwatched(&path) {
+                    // A folder that is moved in does not report what it brings.
+                    listen(&mut watcher, &mut watched, limit, path.clone(), Some(&fresh));
+                }
+                if let Ok(mut fresh) = fresh.lock() {
+                    if fresh.len() < MAX_FRESH {
+                        fresh.insert(path);
+                    }
+                }
+            }
+        }
+    });
+    Some(Watching(send))
+}
+
+/// Folders whose changes are not worth a watch.
+#[cfg(not(windows))]
+fn unwatched(dir: &Path) -> bool {
+    dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.') || matches!(n, "node_modules" | "target" | "__pycache__"))
+}
+
+/// Watches `top` and the folders inside, the nearest first. With `found`, what is in them is noted down as new.
+#[cfg(not(windows))]
+fn listen(watcher: &mut notify::RecommendedWatcher, watched: &mut HashSet<PathBuf>, limit: usize, top: PathBuf, found: Option<&Fresh>) {
+    let mut pending = std::collections::VecDeque::from([top]);
+    while let Some(dir) = pending.pop_front() {
+        if watched.len() >= limit {
+            return;
+        }
+        // Again if it was already there: moved, its watch has to learn the new path.
+        if watcher.watch(&dir, notify::RecursiveMode::NonRecursive).is_err() {
+            continue;
+        }
+        watched.insert(dir.clone());
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) && !unwatched(&path) {
+                pending.push_back(path.clone());
+            }
+            if let Some(Ok(mut fresh)) = found.map(|f| f.lock())
+                && fresh.len() < MAX_FRESH
+            {
+                fresh.insert(path);
+            }
+        }
+    }
 }
 
 /// It or some folder above is hidden (drive roots do not count: Windows marks them so).
@@ -482,14 +575,16 @@ fn mounts() -> Vec<(PathBuf, String)> {
 pub(crate) fn is_real(kind: &str, point: &Path) -> bool {
     const SKIP: [&str; 4] = ["/proc", "/sys", "/dev", "/run"];
     const REAL: [&str; 14] = ["ext4", "ext3", "ext2", "btrfs", "xfs", "f2fs", "zfs", "jfs", "reiserfs", "vfat", "exfat", "ntfs", "ntfs3", "fuseblk"];
-    REAL.contains(&kind) && !SKIP.iter().any(|skip| point.starts_with(skip))
+    // Where the desktop mounts USB drives hangs from /run, which is otherwise skipped.
+    REAL.contains(&kind) && (point.starts_with("/run/media") || !SKIP.iter().any(|skip| point.starts_with(skip)))
 }
 
 /// The computer's local disks: the mounts of real filesystems (not the system's own, nor network ones).
 /// Mounts inside others are walked from their own root and skipped in the walk of the one that holds them.
 #[cfg(not(windows))]
 pub fn fixed_drives() -> Vec<PathBuf> {
-    mounts().into_iter().filter(|(point, kind)| is_real(kind, point)).map(|(point, _)| point).collect()
+    let removable = |point: &Path| point.starts_with("/run/media") || point.starts_with("/media");
+    mounts().into_iter().filter(|(point, kind)| is_real(kind, point) && !removable(point)).map(|(point, _)| point).collect()
 }
 
 /// The computer's fixed drives (not USB nor network).
@@ -525,7 +620,10 @@ struct Shared {
 pub struct Index {
     shared: Arc<Shared>,
     fresh: Fresh,
+    #[cfg(windows)]
     _watcher: Option<notify::RecommendedWatcher>,
+    #[cfg(not(windows))]
+    _watcher: Option<Watching>,
 }
 
 impl Drop for Index {
@@ -760,13 +858,14 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    #[cfg(windows)]
     #[test]
     fn new_items_are_found_without_walking_again() {
         let root = std::env::temp_dir().join(format!("talis-new-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let fresh = Fresh::default();
         let _watcher = watch_new(std::slice::from_ref(&root), &fresh).expect("watcher");
+        // On Linux the folders are watched from another thread.
+        std::thread::sleep(Duration::from_millis(1500));
         fs::create_dir(root.join("coolFolder")).unwrap();
         // The temp folder hangs from AppData, which is hidden: hidden files are asked for.
         let find = |text: &str| fresh_matches(&fresh, text, true, 8).into_iter().map(|e| e.name).collect::<Vec<_>>();
@@ -784,6 +883,12 @@ mod tests {
         assert_eq!(wait("renamed"), ["renamed"]);
         // What no longer exists does not show.
         assert!(find("coolf").is_empty());
+        // Inside a folder made a moment ago, and in one that was renamed.
+        fs::write(root.join("renamed/deep file.txt"), "x").unwrap();
+        assert_eq!(wait("deep file"), ["deep file.txt"]);
+        fs::create_dir_all(root.join("a/b")).unwrap();
+        fs::write(root.join("a/b/nested.txt"), "x").unwrap();
+        assert_eq!(wait("nested"), ["nested.txt"]);
         let _ = fs::remove_dir_all(root);
     }
 
