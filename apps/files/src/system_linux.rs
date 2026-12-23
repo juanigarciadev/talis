@@ -176,6 +176,22 @@ fn deliver(text: String) {
 const FILE_MANAGER: &str = "--file-manager";
 const FILE_MANAGER_NAME: &str = "org.freedesktop.FileManager1";
 
+/// "Open with": the desktop's own chooser of programs, through its portal. It waits for the answer, so it goes in a
+/// thread of its own. A desktop without the portal opens the file with the default program.
+pub fn choose_app(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::fd::AsFd as _;
+    let file = std::fs::File::open(path)?;
+    let path = path.to_owned();
+    std::thread::spawn(move || {
+        let asked = futures::executor::block_on(ashpd::desktop::open_uri::OpenFileRequest::default().ask(true).send_file(&file.as_fd()));
+        if let Err(e) = asked {
+            eprintln!("Open with: {e}");
+            let _ = opener::open(path);
+        }
+    });
+    Ok(())
+}
+
 /// "Show in folder" of browsers and other programs: they ask whoever has this name on the session bus.
 struct FileManager;
 

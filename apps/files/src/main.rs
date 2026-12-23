@@ -2044,9 +2044,8 @@ impl App {
             use std::os::windows::process::CommandExt as _;
             std::process::Command::new("rundll32.exe").raw_arg(format!("shell32.dll,OpenAs_RunDLL {}", path.display())).spawn()
         };
-        // No desktop has a chooser a program can call: the default one opens it.
         #[cfg(not(windows))]
-        let spawned = opener::open(path).map_err(std::io::Error::other);
+        let spawned = system::choose_app(path);
         if let Err(e) = spawned {
             self.dialog = Some(Dialog::Message(trf!("Could not open: {e}", "No se pudo abrir: {e}")));
         }
