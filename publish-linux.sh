@@ -3,6 +3,8 @@
 # The version must already be in apps/<app>/Cargo.toml and its CHANGELOG.md, committed. It builds both systems, makes
 # the Linux packages (package-linux.py) and the portable .zip of Windows, signs every file, tags and creates the
 # GitHub release. (publish.sh does the same from Windows, without the Linux part.)
+# With PRERELEASE=1 it is published to be tried first: the updater of the programs passes it by and the READMEs keep
+# pointing at the one before. `gh release edit <app>-v<version> --prerelease=false` makes it the version for all.
 set -eu
 app="${1:?missing program, e.g. files}"
 version="${2:?missing version, e.g. 0.2.0}"
@@ -45,11 +47,13 @@ printf '%s %s\r\n\r\nRun talis-%s.exe from this folder: nothing is installed.\r\
 (cd "$tmp" && zip -qr "$OLDPWD/$dist/$portable" "$stem-$version")
 rm -rf "$tmp"
 
-# The "Download" links of the READMEs point at the newest files: the version is in the tag and in most file names.
-sed -i -E -e "s#(releases/download/$app-v[0-9.]+/($stem-|$slug[-_]))[0-9]+\.[0-9]+\.[0-9]+#\1$version#g" \
-    -e "s#releases/download/$app-v[0-9.]+/#releases/download/$app-v$version/#g" README.md README.es.md "apps/$app/README.md"
-git add README.md README.es.md "apps/$app/README.md"
-git diff --cached --quiet || git commit -q -m "$name $version"
+if [ -z "${PRERELEASE:-}" ]; then
+    # The "Download" links of the READMEs point at the newest files: the version is in the tag and in most file names.
+    sed -i -E -e "s#(releases/download/$app-v[0-9.]+/($stem-|$slug[-_]))[0-9]+\.[0-9]+\.[0-9]+#\1$version#g" \
+        -e "s#releases/download/$app-v[0-9.]+/#releases/download/$app-v$version/#g" README.md README.es.md "apps/$app/README.md"
+    git add README.md README.es.md "apps/$app/README.md"
+    git diff --cached --quiet || git commit -q -m "$name $version"
+fi
 
 TALIS_SIGNING_KEY="$key" target/release/talis-sign sign "$version" "$dist"/*
 notes="$changes
@@ -74,4 +78,4 @@ latest=false
 [ "$app" = hub ] && latest=true
 git tag "$app-v$version"
 git push -q origin main "$app-v$version"
-gh release create "$app-v$version" "$dist"/* --title "$name $version" --latest="$latest" --notes "$notes"
+gh release create "$app-v$version" "$dist"/* --title "$name $version" --latest="$latest" ${PRERELEASE:+--prerelease} --notes "$notes"
