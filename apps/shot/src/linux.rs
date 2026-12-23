@@ -18,7 +18,7 @@ use std::{
 
 use futures::{StreamExt as _, channel::mpsc::unbounded};
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, Focusable, Hsla, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
+    AnyWindowHandle, CursorStyle, App, Bounds, Context, Entity, FocusHandle, Focusable, Hsla, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
     PlatformDisplay, QuitMode, Render, RenderImage, ScrollDelta, ScrollEvent, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, fill, img,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions}, point, prelude::*, px, rgb, rgba, size,
 };
@@ -260,9 +260,20 @@ fn show(cx: &mut App, desktop: RgbaImage) {
         exact: (0.0, 0.0),
         save_menu: false,
         reopen: None,
+        displays: Vec::new(),
+        guard: None,
     }));
     // Opens a window on each monitor; again if saving somewhere else is cancelled.
     let reopen: Reopen = Rc::new(move |cx: &mut App, board: Rc<RefCell<Board>>| {
+    if on_kde() {
+        // Where the compositor likes, which is the monitor in use; the first move of the mouse says which it is.
+        {
+            let mut shared = board.borrow_mut();
+            shared.displays = displays.iter().cloned().zip(bounds.iter().copied()).collect();
+            shared.guard = None;
+        }
+        open_guard(cx, None, bounds[0], board.clone());
+    }
     for (index, display) in displays.iter().enumerate() {
         let b = bounds[index];
         let (x, y) = (((f32::from(b.origin.x) - left) * scale) as u32, ((f32::from(b.origin.y) - top) * scale) as u32);
@@ -412,10 +423,13 @@ fn open_window(cx: &mut App, display: Rc<dyn PlatformDisplay>, b: Bounds<gpui::P
             layer: Layer::Overlay,
             anchor: Anchor::all(),
             exclusive_zone: Some(px(-1.0)),
-            keyboard_interactivity: KeyboardInteractivity::OnDemand,
+            // On KDE the keys are the guard's: a click here must not take the focus from it.
+            keyboard_interactivity: if on_kde() { KeyboardInteractivity::None } else { KeyboardInteractivity::OnDemand },
             ..Default::default()
         }),
         is_movable: false,
+        // Else the frame of the interface puts zones to resize it at the edges of the screen, where areas start too.
+        is_resizable: false,
         ..Default::default()
     };
     let registry = all;
@@ -427,7 +441,89 @@ fn open_window(cx: &mut App, display: Rc<dyn PlatformDisplay>, b: Bounds<gpui::P
     cx.spawn(async move |cx| {
         let Ok(handle) = opening.await else { return };
         registry.borrow_mut().push((index, handle.into()));
+        if !on_kde() {
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
+        }
+    })
+    .detach();
+}
+
+/// The cursor that says what pulling there does.
+fn grip_cursor(grip: Grip, held: bool) -> CursorStyle {
+    if grip == model::MOVE {
+        return if held { CursorStyle::ClosedHand } else { CursorStyle::OpenHand };
+    }
+    match grip {
+        Grip { left: true, top: true, .. } | Grip { right: true, bottom: true, .. } => CursorStyle::ResizeUpLeftDownRight,
+        Grip { right: true, top: true, .. } | Grip { left: true, bottom: true, .. } => CursorStyle::ResizeUpRightDownLeft,
+        Grip { left: true, .. } | Grip { right: true, .. } => CursorStyle::ResizeLeftRight,
+        _ => CursorStyle::ResizeUpDown,
+    }
+}
+
+fn on_kde() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| desktop.split(':').any(|name| name == "KDE"))
+}
+
+/// A window nobody sees, under the capture, that fills the monitor of the top left corner and has the focus. KDE
+/// leaves its screen corners alone only under such a window; without it, choosing from that corner opened the
+/// overview. The capture itself stays a layer over everything, which appears at once and in place.
+struct Guard {
+    board: Rc<RefCell<Board>>,
+    focus: FocusHandle,
+}
+
+impl Render for Guard {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().track_focus(&self.focus).on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            let board = this.board.clone();
+            board.borrow_mut().key(event, &board, cx);
+            let all = board.borrow().all.clone();
+            let windows: Vec<AnyWindowHandle> = all.borrow().iter().filter(|(i, _)| *i != GUARD).map(|(_, h)| *h).collect();
+            for window in windows {
+                let _ = window.update(cx, |_, window, _| window.refresh());
+            }
+        }))
+    }
+}
+
+/// The place of the guard among the windows of the capture.
+const GUARD: usize = usize::MAX;
+
+fn open_guard(cx: &mut App, display: Option<Rc<dyn PlatformDisplay>>, b: Bounds<gpui::Pixels>, board: Rc<RefCell<Board>>) {
+    let all = board.borrow().all.clone();
+    let options = WindowOptions {
+        // Small at first: KDE looks at the corners again when a window goes full screen, not when it is born so.
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(b.origin, size(px(64.0), px(64.0))))),
+        display_id: display.map(|d| d.id()),
+        window_background: WindowBackgroundAppearance::Transparent,
+        titlebar: None,
+        window_decorations: Some(gpui::WindowDecorations::Client),
+        is_resizable: false,
+        is_movable: false,
+        ..Default::default()
+    };
+    let opening = cx.open_window(options, move |window, cx| {
+        let view = cx.new(|cx| Guard { board, focus: cx.focus_handle() });
+        view.read(cx).focus.clone().focus(window, cx);
+        view
+    });
+    cx.spawn(async move |cx| {
+        let Ok(handle) = opening.await else { return };
+        // The new one before the old one goes, so that the focus stays with the capture.
+        let old: Vec<AnyWindowHandle> = all.borrow().iter().filter(|(i, _)| *i == GUARD).map(|(_, h)| *h).collect();
+        all.borrow_mut().retain(|(i, _)| *i != GUARD);
+        all.borrow_mut().push((GUARD, handle.into()));
         let _ = handle.update(cx, |_, window, _| window.activate_window());
+        for window in old {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        }
+        cx.background_executor().timer(Duration::from_millis(150)).await;
+        let _ = handle.update(cx, |_, window, _| {
+            if !window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
+        });
     })
     .detach();
 }
@@ -477,6 +573,10 @@ struct Board {
     /// The menu beside Save is open.
     save_menu: bool,
     reopen: Option<Reopen>,
+    /// The monitors, to move the guard of the corner (KDE) to the one the mouse is on.
+    displays: Vec<(Rc<dyn PlatformDisplay>, Bounds<gpui::Pixels>)>,
+    /// The monitor it is on; `None` while it is where the compositor put it.
+    guard: Option<usize>,
 }
 
 impl Board {
@@ -739,6 +839,8 @@ struct Shot {
     offset: Point,
     index: usize,
     board: Rc<RefCell<Board>>,
+    /// The side, corner or inside of the area under the mouse, for its cursor.
+    over: Option<Grip>,
     picker: Entity<ColorPicker>,
 }
 
@@ -774,7 +876,36 @@ impl Shot {
                 b.marks.push(placed);
             }
         }
-        Shot { focus: cx.focus_handle(), shown, offset, index, board, picker }
+        Shot { focus: cx.focus_handle(), shown, offset, index, board, over: None, picker }
+    }
+
+    fn mouse_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        // Each monitor has its corner, and only the one with the focused guard is left alone by KDE.
+        let moved_to = {
+            let mut board = self.board.borrow_mut();
+            (on_kde() && board.guard != Some(self.index)).then(|| {
+                board.guard = Some(self.index);
+                board.displays.get(self.index).cloned()
+            })
+        };
+        if let Some(Some((display, b))) = moved_to {
+            open_guard(cx, Some(display), b, self.board.clone());
+        }
+        let (busy, over) = {
+            let board = self.board.borrow();
+            let p = board.at(event.position, self.offset);
+            // The same order as a press: with a tool, inside the area it draws.
+            let over = board.area.filter(|a| matches!(board.drag, Drag::None) && !(board.tool.is_some() && a.contains(p))).and_then(|a| grip_at(a, p, REACH));
+            (board.tool.is_some() || !matches!(board.drag, Drag::None), over)
+        };
+        if over != self.over {
+            self.over = over;
+            cx.notify();
+        }
+        if busy {
+            let off = self.offset;
+            self.act(cx, |board, _| board.moved(event, off));
+        }
     }
 
     /// Every window shows the same selection: all of them are drawn again after a change.
@@ -975,9 +1106,41 @@ impl Render for Shot {
         let (area, marks, drawing) = (b.area, b.marks.iter().map(|m| m.mark.clone()).collect::<Vec<_>>(), b.drawing.as_ref().map(|d| d.mark.clone()));
         let (width, height) = (b.screen.right, b.screen.bottom);
         let screen = b.screen;
+        let cursor = match b.drag {
+            Drag::Pulling(grip, _) => grip_cursor(grip, true),
+            Drag::Choosing(_) | Drag::Drawing => CursorStyle::Crosshair,
+            Drag::None => self.over.map_or(CursorStyle::Crosshair, |grip| grip_cursor(grip, false)),
+        };
+        let dragging = !matches!(b.drag, Drag::None);
+        let view = cx.entity();
         let canvas = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
+                // A drag goes on over other monitors, where nothing of this window is under the mouse: the moves and
+                // the release are heard by the whole window, and it keeps its cursor.
+                if dragging {
+                    window.set_window_cursor_style(cursor);
+                }
+                window.on_mouse_event({
+                    let view = view.clone();
+                    move |event: &MouseMoveEvent, phase, _, cx| {
+                        if phase.bubble() {
+                            view.update(cx, |this, cx| this.mouse_moved(event, cx));
+                        }
+                    }
+                });
+                window.on_mouse_event({
+                    let view = view.clone();
+                    move |event: &MouseUpEvent, phase, _, cx| {
+                        if phase.bubble() && event.button == MouseButton::Left {
+                            view.update(cx, |this, cx| {
+                                if !matches!(this.board.borrow().drag, Drag::None) {
+                                    this.act(cx, |board, _| board.release());
+                                }
+                            });
+                        }
+                    }
+                });
                 let origin = bounds.origin - point(px(off.x as f32), px(off.y as f32));
                 let quad = |r: Rect, color: gpui::Rgba, window: &mut Window| {
                     window.paint_quad(fill(Bounds::new(origin + point(px(r.left as f32), px(r.top as f32)), size(px(r.width() as f32), px(r.height() as f32))), color));
@@ -1026,7 +1189,7 @@ impl Render for Shot {
             .relative()
             .size_full()
             .overflow_hidden()
-            .cursor_crosshair()
+            .cursor(cursor)
             .child(img(self.shown.clone()).absolute().size_full())
             .children(b.marks.iter().filter_map(|placed| {
                 let (l, t, r, b) = placed.mark.corners()?;
@@ -1064,17 +1227,6 @@ impl Render for Shot {
                     board.press(event, off);
                 });
             }))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                let busy = {
-                    let board = this.board.borrow();
-                    board.tool.is_some() || !matches!(board.drag, Drag::None)
-                };
-                if busy {
-                    let off = this.offset;
-                    this.act(cx, |board, _| board.moved(event, off));
-                }
-            }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.act(cx, |board, _| board.release())))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| this.act(cx, |board, _| board.wheel(event))))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 let shared = this.board.clone();
