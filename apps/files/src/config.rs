@@ -316,16 +316,17 @@ pub struct Config {
 }
 
 /// The built-in actions that can go in a menu or the toolbar, or have a shortcut.
-pub const BUILTINS: [&str; 39] = [
+pub const BUILTINS: [&str; 41] = [
     "disk_usage", "send_qr", "verify_hash",
     "open", "open_in_tab", "open_with", "pin", "unpin", "cut", "copy", "paste", "compress", "extract", "copy_path", "rename", "delete",
     "properties", "new_folder", "undo", "redo", "select_all", "reload", "pin_here", "folder_properties", "back", "forward", "up", "edit_address",
     "new_tab", "close_tab", "toggle_hidden", "toggle_view", "settings", "preview", "deep_search", "search_everywhere", "split_view", "preview_panel", "add_to_tray",
+    "compare_folders", "command_palette",
 ];
 
 /// Built-in shortcuts. Several are separated by comma. Arrows, Esc and typing to jump to a name
 /// cannot be changed.
-pub const DEFAULT_SHORTCUTS: [(&str, &str); 24] = [
+pub const DEFAULT_SHORTCUTS: [(&str, &str); 25] = [
     ("open", "enter"),
     ("properties", "alt+enter"),
     ("cut", "ctrl+x"),
@@ -350,6 +351,7 @@ pub const DEFAULT_SHORTCUTS: [(&str, &str); 24] = [
     ("search_everywhere", "ctrl+shift+f"),
     ("split_view", "ctrl+shift+s"),
     ("preview_panel", "alt+p"),
+    ("command_palette", "ctrl+shift+p"),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]

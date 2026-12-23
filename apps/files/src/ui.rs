@@ -31,6 +31,7 @@ use super::*;
 
 mod filters;
 mod finder;
+mod palette;
 mod layout;
 mod network;
 mod picker;
@@ -339,6 +340,9 @@ struct Explorer {
     find: Entity<InputState>,
     finder: Option<finder::Finder>,
     finder_focused: bool,
+    /// The field of the command palette.
+    command: Entity<InputState>,
+    palette: Option<palette::Commands>,
     /// Which filter chip (kind, size, date) shows its options.
     filter_open: Option<usize>,
     /// The chip whose menu was closed by a click outside, and when (the click that did it may be on the chip).
@@ -715,6 +719,8 @@ fn builtin_meta(id: &str) -> Option<(Lucide, &'static str)> {
         "split_view" => (L::Columns2, tr("Split view", "Vista dividida")),
         "preview_panel" => (L::PanelRight, tr("Preview panel", "Panel de vista previa")),
         "add_to_tray" => (L::Inbox, tr("Add to the tray", "Añadir a la bandeja")),
+        "compare_folders" => (L::Columns2, tr("Compare folders", "Comparar carpetas")),
+        "command_palette" => (L::SquareTerminal, tr("Command palette", "Paleta de comandos")),
         _ => return None,
     })
 }
@@ -1085,6 +1091,7 @@ impl Explorer {
         let secret = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(tr("Password", "Contraseña")));
         let repeat = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(tr("Repeat the password", "Repite la contraseña")));
         let find = cx.new(|cx| InputState::new(window, cx));
+        let command = cx.new(|cx| InputState::new(window, cx));
         let net_server = cx.new(|cx| InputState::new(window, cx));
         let net_user = cx.new(|cx| InputState::new(window, cx).placeholder(tr("name or DOMAIN\\name", "nombre o DOMINIO\\nombre")));
         let net_pass = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(tr("Password", "Contraseña")));
@@ -1166,6 +1173,11 @@ impl Explorer {
                 InputEvent::PressEnter { .. } => this.finder_accept(cx),
                 _ => {}
             }),
+            cx.subscribe_in(&command, window, |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => this.palette_accept(None, window, cx),
+                _ => {}
+            }),
             cx.subscribe_in(&name, window, |this, input, event: &InputEvent, _, cx| match event {
                 InputEvent::Change => {
                     let value = input.read(cx).value().to_string();
@@ -1207,6 +1219,8 @@ impl Explorer {
             find,
             finder: None,
             finder_focused: false,
+            command,
+            palette: None,
             filter_open: None,
             filter_closed: None,
             net: None,
@@ -1487,6 +1501,7 @@ impl Explorer {
         let tabs = self.app.tabs.len();
         match action {
             Action::NewTab => self.open_finder(false),
+            Action::CommandPalette => self.open_palette(),
             Action::CloseTab(i) if self.animation > 0.0 && tabs > 1 && i < tabs => {
                 // The next one shows at once, while this one narrows.
                 if i == self.app.current {
@@ -1886,6 +1901,9 @@ impl Explorer {
                 parts.push(vault_part());
             }
             parts.push(entry(Lucide::Files, tr("Find duplicates", "Buscar duplicados"), Action::FindDuplicates(self.app.dir())));
+            if self.app.other.is_some() {
+                parts.push(entry(Lucide::Columns2, tr("Compare folders", "Comparar carpetas"), Action::CompareFolders));
+            }
         }
         // Only when everything selected is images.
         if path.is_some() && !targets.is_empty() && targets.iter().all(|p| ops::is_image(p)) {
@@ -5090,6 +5108,8 @@ impl Render for Explorer {
         let dialog = self.dialog_view(window, &p, cx);
         self.sync_finder(window, cx);
         let finder = self.finder_view(window, &p, cx);
+        self.sync_palette(window, cx);
+        let palette = self.palette_view(window, &p, cx);
         let network = self.network_view(window, &p, cx);
         for image in self.app.garbage.drain(..) {
             // Frees the texture; if it was not uploaded, there is nothing to do.
@@ -5120,6 +5140,7 @@ impl Render for Explorer {
                 if !this.suggestions(window, cx).1.is_empty() {
                     this.suggest_hidden = true;
                     cx.stop_propagation();
+                } else if this.close_palette(window, cx) {
                 } else if this.net.as_ref().is_some_and(|n| n.closing.is_none()) {
                     this.close_network();
                 } else if this.finder.as_ref().is_some_and(|f| f.closing.is_none()) {
@@ -5165,6 +5186,7 @@ impl Render for Explorer {
             .children(card)
             .children(quick)
             .children(finder)
+            .children(palette)
             .children(network)
             .children(dialog);
         root

@@ -197,9 +197,9 @@ fn allowed(list: List) -> &'static [&'static str] {
 }
 
 /// Actions with a shortcut shown in the table.
-const SHORTCUT_ROWS: [&str; 24] = [
+const SHORTCUT_ROWS: [&str; 25] = [
     "open", "properties", "cut", "copy", "paste", "rename", "delete", "new_folder", "undo", "select_all", "reload", "back", "forward", "up", "edit_address", "new_tab",
-    "close_tab", "toggle_hidden", "copy_path", "deep_search", "search_everywhere", "split_view", "preview_panel", "settings",
+    "close_tab", "toggle_hidden", "copy_path", "deep_search", "search_everywhere", "split_view", "preview_panel", "settings", "command_palette",
 ];
 
 /// "Add…" options that create something instead of adding an existing entry.

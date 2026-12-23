@@ -2,6 +2,7 @@
 
 mod cloud;
 mod config;
+mod compare;
 mod dupes;
 mod extras;
 mod filter;
@@ -558,6 +559,9 @@ enum Action {
     /// Selects every duplicate but the oldest of each set.
     SelectCopies,
     CloseDuplicates,
+    /// Selects in both panes of the split view what differs between their folders.
+    CompareFolders,
+    CommandPalette,
     Type(String),
     Preview,
     Compress,
@@ -696,6 +700,8 @@ struct App {
     /// The disk usage walk, kept while some tab may go back to it.
     usage: Option<usage::Scan>,
     dupes: dupes::Sets,
+    /// The two folders being compared and, when the thread is done, what differs.
+    comparing: Option<(PathBuf, PathBuf, mpsc::Receiver<Option<compare::Difference>>)>,
     /// What to select when the list being loaded arrives.
     reveal: Option<PathBuf>,
     /// Another launch asked this window to come to the front.
@@ -1103,6 +1109,7 @@ impl App {
             reordered: None,
             usage: None,
             dupes: Default::default(),
+            comparing: None,
             reveal: None,
             front: false,
             config_stamp: config_stamp(),
@@ -1345,6 +1352,8 @@ impl App {
             "search_everywhere" => Action::SearchEverywhere,
             "split_view" => Action::ToggleSplit,
             "preview_panel" => Action::TogglePreview,
+            "compare_folders" => Action::CompareFolders,
+            "command_palette" => Action::CommandPalette,
             _ => return None,
         })
     }
@@ -2670,6 +2679,9 @@ impl App {
                     .cloned()
                     .collect();
             }
+            Action::CompareFolders => self.compare_folders(),
+            // The window opens it.
+            Action::CommandPalette => {}
             Action::CloseDuplicates => {
                 self.deep = None;
                 self.reset_view();
@@ -2936,6 +2948,7 @@ impl App {
         self.receive_opened();
         self.receive_binned();
         self.receive_launched();
+        self.receive_compared();
         if self.index_pending && self.index.as_ref().is_some_and(|i| i.status().0) {
             self.index_pending = false;
             if self.search_everywhere && !self.search.trim().is_empty() {
@@ -3075,6 +3088,56 @@ impl App {
 
     /// What reaches a pane from other threads: its listing, its search results and the changes of its
     /// folder. Done for the active pane and, in split view, for the other one too.
+    /// The folder of the other pane of the split view.
+    fn other_dir(&self) -> Option<PathBuf> {
+        self.other.as_ref().map(|pane| pane.tabs[pane.current].path().to_path_buf())
+    }
+
+    fn compare_folders(&mut self) {
+        let dir = self.dir();
+        let real = |d: &Path| !is_virtual(d) && d.is_dir() && zips::split(d).is_none() && vaults::split(d).is_none();
+        let Some(other) = self.other_dir().filter(|other| *other != dir && real(other) && real(&dir) && self.deep.is_none()) else {
+            self.dialog = Some(Dialog::Message(tr("Open the split view with a different folder on each side.", "Abre la vista dividida con una carpeta distinta en cada lado.").into()));
+            return;
+        };
+        if self.comparing.is_some() {
+            return;
+        }
+        let (send, result) = mpsc::channel();
+        let (left, right, hidden, wake) = (dir.clone(), other.clone(), self.show_hidden, self.wake.clone());
+        std::thread::spawn(move || {
+            let _ = send.send(compare::compare(&left, &right, hidden));
+            wake.ping();
+        });
+        self.comparing = Some((dir, other, result));
+    }
+
+    fn receive_compared(&mut self) {
+        let Some(found) = self.comparing.as_ref().and_then(|(.., result)| result.try_recv().ok()) else { return };
+        let Some((left, right, _)) = self.comparing.take() else { return };
+        let Some(found) = found else {
+            self.dialog = Some(Dialog::Message(tr("One of the folders could not be read.", "No se pudo leer una de las carpetas.").into()));
+            return;
+        };
+        // The panes may have changed sides meanwhile; if they show other folders, the answer is of no use.
+        let (dir, Some(other)) = (self.dir(), self.other_dir()) else { return };
+        let (mine, theirs) = if (&dir, &other) == (&left, &right) {
+            (found.left, found.right)
+        } else if (&dir, &other) == (&right, &left) {
+            (found.right, found.left)
+        } else {
+            return;
+        };
+        self.selected = mine;
+        if let Some(pane) = &mut self.other {
+            pane.selected = theirs;
+        }
+        self.dialog = Some(Dialog::Message(match (found.missing, found.changed) {
+            (0, 0) => tr("The two folders are the same.", "Las dos carpetas son iguales.").to_owned(),
+            (missing, changed) => trf!("The differences are selected on each side. Only on one side: {missing}. Different: {changed}.", "Las diferencias quedaron seleccionadas en cada lado. Solo en un lado: {missing}. Distintos: {changed}."),
+        }));
+    }
+
     fn poll_pane(&mut self) {
         self.receive_listing();
         // Search results, as they arrive.
