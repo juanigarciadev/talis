@@ -38,7 +38,9 @@
     <!-- the programs -->
     <g font-family="Inter, Segoe UI, Arial, sans-serif" font-size="16" font-weight="600">
       <rect x="76" y="304" width="132" height="34" rx="17" fill="#0a64c8"/><text x="142" y="326" text-anchor="middle" fill="#ffffff">Talis Files</text>
-      <rect x="220" y="304" width="124" height="34" rx="17" fill="#1b1b20" stroke="#2d2d33"/><text x="282" y="326" text-anchor="middle" fill="#f2f2f7">Talis Shot</text>
+      <rect x="220" y="304" width="142" height="34" rx="17" fill="#1b1b20" stroke="#2d2d33"/><text x="291" y="326" text-anchor="middle" fill="#f2f2f7">Talis Replay</text>
+      <rect x="374" y="304" width="132" height="34" rx="17" fill="#1b1b20" stroke="#2d2d33"/><text x="440" y="326" text-anchor="middle" fill="#f2f2f7">Talis Notes</text>
+      <rect x="518" y="304" width="124" height="34" rx="17" fill="#1b1b20" stroke="#2d2d33"/><text x="580" y="326" text-anchor="middle" fill="#f2f2f7">Talis Shot</text>
     </g>
   </g>
 </svg>
