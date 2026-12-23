@@ -1,6 +1,6 @@
 [package]
 name = "talis-replay"
-version = "0.1.5"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 
@@ -12,6 +12,8 @@ gpui-kit-assets.workspace = true
 gpui_platform.workspace = true
 toml.workspace = true
 talis-shared = { path = "../../shared" }
+
+[target.'cfg(windows)'.dependencies]
 # For the macro that implements a COM interface.
 windows-core = "0.62"
 windows = { version = "0.62", features = [
@@ -46,6 +48,17 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(not(windows))'.dependencies]
+# Capture, encoding and writing the files: the graphics card does the work (VA-API).
+gstreamer = "0.25"
+gstreamer-app = "0.25"
+# The desktop hands over the screen through its portal.
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "screencast", "global_shortcuts"] }
+futures = "0.3"
+libc = "0.2"
+serde_json = "1"
+zbus = "5"
 
 [build-dependencies]
 embed-resource = "3"

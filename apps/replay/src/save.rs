@@ -1,7 +1,6 @@
 //! Writing what is in memory to an MP4: the video as it is, the sound compressed to AAC now.
 
 use std::{
-    io::{Read as _, Seek as _, SeekFrom, Write as _},
     path::{Path, PathBuf},
 };
 
@@ -10,6 +9,7 @@ use windows::Win32::{Media::MediaFoundation::*, System::SystemInformation::GetLo
 
 use crate::audio::{self, Chunk, RATE, SECOND};
 use crate::engine::Packet;
+pub use crate::mark::{mark, sources};
 
 /// "Replay 2026-12-18 14.30.05", local time.
 pub fn stamp(kind: &str) -> String {
@@ -70,29 +70,6 @@ pub struct Sound {
     pub volume: u32,
 }
 
-/// What a file with its sources apart says at its end: a box players skip.
-const MARK: &str = "talis-tracks:";
-
-pub fn mark(path: &Path, names: &[&str]) -> std::io::Result<()> {
-    let text = format!("{MARK}{};", names.join(","));
-    let mut box_ = (text.len() as u32 + 8).to_be_bytes().to_vec();
-    box_.extend_from_slice(b"free");
-    box_.extend_from_slice(text.as_bytes());
-    std::fs::OpenOptions::new().append(true).open(path)?.write_all(&box_)
-}
-
-/// The sources kept apart after the mix, in the order of their tracks; empty for any other file.
-pub fn sources(path: &Path) -> Vec<String> {
-    let mut tail = Vec::new();
-    let read = std::fs::File::open(path).and_then(|mut f| {
-        let length = f.metadata()?.len();
-        f.seek(SeekFrom::Start(length.saturating_sub(64)))?;
-        f.read_to_end(&mut tail)
-    });
-    let text = String::from_utf8_lossy(&tail);
-    let names = read.ok().and_then(|_| text.rsplit_once(MARK)?.1.strip_suffix(';').map(str::to_owned));
-    names.map_or_else(Vec::new, |n| n.split(',').map(str::to_owned).collect())
-}
 
 /// An MP4 being written: the video as it comes, the sound compressed to AAC.
 pub struct Writer {

@@ -2,7 +2,6 @@
 //! Every change is saved and applied at once.
 
 use talis_shared::window::WindowArea as _;
-use std::os::windows::process::CommandExt as _;
 
 use gpui::{Focusable as _, 
     App, Bounds, Context, Div, FocusHandle, FontWeight, KeyDownEvent, PathPromptOptions, Role, SharedString, Stateful,
@@ -11,15 +10,12 @@ use gpui::{Focusable as _,
 use talis_shared::{
     controls,
     i18n::{tr, trf},
-    install::{run_registry, words},
     theme::{self, Lucide, Palette, lucide},
     update,
 };
-use windows::Win32::{
-    System::{ProcessStatus::*, SystemInformation::*, Threading::*},
-    UI::WindowsAndMessaging::*,
-};
-use windows::Win32::Foundation::{LPARAM, WPARAM};
+#[cfg(windows)]
+use windows::Win32::UI::WindowsAndMessaging::*;
+#[cfg(windows)]
 use windows::core::HSTRING;
 
 use gpui_component::{
@@ -29,67 +25,18 @@ use gpui_component::{
 
 use crate::audio;
 use crate::config::{self, Config};
+pub use crate::host::{autostarts, tell_recorder};
+use crate::host::{installed_mb, recording_state, set_autostart, using_now};
+use crate::Order;
 use crate::engine;
 use crate::library::{self, Library};
 
-pub const RUN: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
 pub const AUTOSTART: &str = "TalisReplay";
 
 pub const TITLE: &str = "Talis Replay";
 /// The window width from which the settings go in two columns.
 const WIDE: f32 = 1040.0;
-
-pub fn autostarts() -> bool {
-    std::process::Command::new("reg.exe").args(["query", RUN, "/v", AUTOSTART]).creation_flags(0x0800_0000).output().is_ok_and(|out| out.status.success())
-}
-
-fn set_autostart(on: bool) -> std::io::Result<()> {
-    if !on {
-        return run_registry(vec![words(&["delete", RUN, "/v", AUTOSTART, "/f"])], true);
-    }
-    let command = format!("\"{}\"", std::env::current_exe()?.display());
-    run_registry(vec![words(&["add", RUN, "/v", AUTOSTART, "/d", &command, "/f"])], false)
-}
-
-/// MB the recording program is using right now.
-fn using_now() -> Option<f64> {
-    unsafe {
-        let window = FindWindowW(crate::CLASS, None).ok()?;
-        let mut id = 0;
-        GetWindowThreadProcessId(window, Some(&mut id));
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?;
-        let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
-        let done = GetProcessMemoryInfo(process, &mut m as *mut _ as *mut _, size_of_val(&m) as u32);
-        let _ = windows::Win32::Foundation::CloseHandle(process);
-        done.ok().map(|()| m.PrivateUsage as f64 / 1e6)
-    }
-}
-
-fn recording_state() -> Option<isize> {
-    unsafe {
-        let window = FindWindowW(crate::CLASS, None).ok()?;
-        let mut state = 0;
-        let sent = SendMessageTimeoutW(window, crate::WM_STATE, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 200, Some(&mut state));
-        (sent.0 != 0).then_some(state as isize)
-    }
-}
-
-/// Posted, not sent: the other program makes calls of its own to answer.
-pub fn tell_recorder(message: u32, wparam: i32) {
-    unsafe {
-        if let Ok(window) = FindWindowW(crate::CLASS, None) {
-            let _ = PostMessageW(Some(window), message, WPARAM(wparam as usize), LPARAM(0));
-        }
-    }
-}
-
-fn installed_mb() -> f64 {
-    let mut status = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
-    unsafe {
-        let _ = GlobalMemoryStatusEx(&mut status);
-    }
-    status.ullTotalPhys as f64 / 1e6
-}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Shortcut {
@@ -180,7 +127,7 @@ impl Settings {
         what(&mut self.config);
         config::save(&self.config);
         // The recording program answers whether it holds the shortcut.
-        self.taken = unsafe { FindWindowW(crate::CLASS, None).is_ok_and(|w| SendMessageW(w, crate::WM_RELOAD, None, None).0 == 0) };
+        self.taken = !crate::host::reload();
         cx.notify();
     }
 
@@ -447,7 +394,7 @@ impl Render for Settings {
                         .cursor_pointer()
                         .child(lucide(Lucide::Download, 15.0))
                         .child(trf!("Update to {}", "Actualizar a {}", version))
-                        .on_click(cx.listener(|_, _, _, _| tell_recorder(crate::WM_UPDATE, 0))),
+                        .on_click(cx.listener(|_, _, _, _| tell_recorder(Order::Update))),
                 )
             })
             .child(talis_shared::window::buttons(window, &p));
@@ -472,7 +419,7 @@ impl Render for Settings {
         let second = self.shortcut_button("shortcut2", Shortcut::Second, &p, cx);
         let recording = self.shortcut_button("record-shortcut", Shortcut::Record, &p, cx);
         let hint = |text: &'static str| div().flex_none().pl(px(27.0)).pb(px(4.0)).text_size(px(12.0)).text_color(rgb(p.dim)).child(text);
-        let folder: SharedString = if c.folder.is_empty() { tr("Videos\\Talis Clips", "Videos\\Talis Clips").into() } else { c.folder.clone().into() };
+        let folder: SharedString = if c.folder.is_empty() { if cfg!(windows) { "Videos\\Talis Clips".into() } else { tr("Videos/Talis Clips", "Vídeos/Talis Clips").into() } } else { c.folder.clone().into() };
         let folder = div()
             .flex()
             .items_center()
@@ -480,7 +427,7 @@ impl Render for Settings {
             .child(div().max_w(px(220.0)).truncate().text_color(rgb(p.dim)).child(folder))
             .child(self.button("folder", tr("Change", "Cambiar").into(), &p).on_click(cx.listener(|this, _, _, cx| this.pick_folder(cx))));
 
-        let screen = unsafe { (GetSystemMetrics(SM_CXSCREEN) as u32, GetSystemMetrics(SM_CYSCREEN) as u32) };
+        let screen = crate::host::screen_size();
         let screen = engine::screens().into_iter().find(|s| s.name == c.monitor).map_or(screen, |s| (s.width, s.height));
         let (width, height) = c.size(screen.0, screen.1);
         let memory = c.memory_mb(width, height);
@@ -492,10 +439,17 @@ impl Render for Settings {
             .child(heading(tr("Video", "Video"), &p))
             .when(found.len() > 1, |d| d.child(row(Lucide::Monitor, tr("Screen to record", "Pantalla a grabar"), self.picker("screen", screens, c.monitor.clone(), |c, v| c.monitor = v, &p, window, cx), &p)))
             .child(row(Lucide::Timer, tr("Clip length", "Duración del clip"), self.choose("seconds", durations, c.seconds, |c, v| c.seconds = v, &p, window, cx), &p))
-            .child(row(Lucide::Gauge, tr("Quality", "Calidad"), self.choose("quality", qualities, c.quality, |c, v| c.quality = v, &p, window, cx), &p))
-            .child(row(Lucide::Monitor, tr("Resolution", "Resolución"), self.choose("height", sizes, c.height, |c, v| c.height = v, &p, window, cx), &p))
-            .child(row(Lucide::Film, tr("Frames a second", "Cuadros por segundo"), self.choose("fps", rates, c.fps, |c, v| c.fps = v, &p, window, cx), &p))
-            .child(row(Lucide::Cpu, tr("Encoding", "Codificación"), self.choose("careful", encodings, u32::from(c.careful), |c, v| c.careful = v == 1, &p, window, cx), &p))
+            .child(row(Lucide::Gauge, tr("Quality", "Calidad"), self.choose("quality", qualities.clone(), c.quality, |c, v| c.quality = v, &p, window, cx), &p))
+            .child(row(Lucide::Monitor, tr("Resolution", "Resolución"), self.choose("height", sizes.clone(), c.height, |c, v| c.height = v, &p, window, cx), &p))
+            .child(row(Lucide::Film, tr("Frames a second", "Cuadros por segundo"), self.choose("fps", rates.clone(), c.fps, |c, v| c.fps = v, &p, window, cx), &p))
+            // Windows only: the recorder on Linux has no use for it.
+            .when(cfg!(windows), |d| d.child(row(Lucide::Cpu, tr("Encoding", "Codificación"), self.choose("careful", encodings, u32::from(c.careful), |c, v| c.careful = v == 1, &p, window, cx), &p)))
+            // A recording is made only when asked for: it can be better than the clips, which are kept all the time.
+            .child(row(Lucide::Video, tr("Record with the same quality", "Grabar con la misma calidad"), self.switch("record-same", c.record_same, |s, cx| s.change(cx, |c| c.record_same = !c.record_same), &p, window, cx), &p))
+            .when(!c.record_same, |d| d
+                .child(row(Lucide::Gauge, tr("Recording quality", "Calidad de la grabación"), self.choose("record-quality", qualities, c.record_quality, |c, v| c.record_quality = v, &p, window, cx), &p))
+                .child(row(Lucide::Monitor, tr("Recording resolution", "Resolución de la grabación"), self.choose("record-height", sizes, c.record_height, |c, v| c.record_height = v, &p, window, cx), &p))
+                .child(row(Lucide::Film, tr("Recording frames a second", "Cuadros al grabar"), self.choose("record-fps", rates, c.record_fps, |c, v| c.record_fps = v, &p, window, cx), &p)))
             .child(row(Lucide::MousePointer2, tr("Show the mouse pointer", "Mostrar el puntero del mouse"), self.switch("cursor", c.cursor, |s, cx| s.change(cx, |c| c.cursor = !c.cursor), &p, window, cx), &p))
             .child(heading(tr("Sound", "Sonido"), &p))
             .child(row(Lucide::Volume2, tr("Record system sound", "Grabar el sonido del sistema"), self.switch("audio", c.audio, |s, cx| s.change(cx, |c| c.audio = !c.audio), &p, window, cx), &p))
@@ -520,7 +474,8 @@ impl Render for Settings {
             .child(row(Lucide::Folder, tr("Folder", "Carpeta"), folder, &p))
             .child(row(Lucide::HardDrive, tr("Space for clips", "Espacio para clips"), self.choose("limit", caps, c.limit_gb, |c, v| c.limit_gb = v, &p, window, cx), &p))
             .when(c.limit_gb > 0, |d| d.child(hint(tr("The oldest clips go to the Recycle Bin. Renamed ones and recordings stay.", "Los clips más viejos van a la Papelera. Los renombrados y las grabaciones quedan."))))
-            .child(row(Lucide::Gamepad2, tr("A folder for each game", "Una carpeta por juego"), self.switch("per-game", c.per_game, |s, cx| s.change(cx, |c| c.per_game = !c.per_game), &p, window, cx), &p))
+            // Windows only: the recorder on Linux has no use for it.
+            .when(cfg!(windows), |d| d.child(row(Lucide::Gamepad2, tr("A folder for each game", "Una carpeta por juego"), self.switch("per-game", c.per_game, |s, cx| s.change(cx, |c| c.per_game = !c.per_game), &p, window, cx), &p)))
             .child(row(Lucide::Send, tr("Copy for Discord, up to", "Copia para Discord, hasta"), self.choose("discord", limits, c.discord_mb, |c, v| c.discord_mb = v, &p, window, cx), &p))
             .child(row(Lucide::Power, tr("Start with Windows", "Arrancar con Windows"), self.switch("autostart", self.autostart, |s, cx| {
                 if set_autostart(!s.autostart).is_ok() {
@@ -530,6 +485,7 @@ impl Render for Settings {
             }, &p, window, cx), &p))
             .child(heading(tr("Notice", "Aviso"), &p))
             .child(row(Lucide::MessageSquare, tr("Show a card", "Mostrar una tarjeta"), self.switch("card", c.card, |s, cx| s.change(cx, |c| c.card = !c.card), &p, window, cx), &p))
+            .child(row(Lucide::PanelBottom, tr("Icon in the tray", "Ícono en la bandeja"), self.switch("tray", c.tray, |s, cx| s.change(cx, |c| c.tray = !c.tray), &p, window, cx), &p))
             .when(c.card, |d| d.child(under(self.choose("corner", corners, c.corner, |c, v| c.corner = v, &p, window, cx))))
             .child(row(Lucide::Bell, tr("Play a sound", "Reproducir un sonido"), self.switch("sound", c.sound, |s, cx| s.change(cx, |c| c.sound = !c.sound), &p, window, cx), &p));
 
@@ -596,6 +552,7 @@ impl Render for Settings {
 
 pub fn run(settings: bool) {
     // Already open: it gives way to the one asked for.
+    #[cfg(windows)]
     unsafe {
         if let Ok(open) = FindWindowW(None, &HSTRING::from(TITLE)) {
             let _ = PostMessageW(Some(open), WM_CLOSE, Default::default(), Default::default());

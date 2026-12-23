@@ -3,20 +3,83 @@
 // No console window in the program that is installed.
 #![windows_subsystem = "windows"]
 
-mod audio;
-mod config;
-mod engine;
-mod export;
-mod game;
-mod install;
+/// What a window asks of the recorder.
+#[derive(Clone, Copy)]
+pub enum Order {
+    Save,
+    Record,
+    Pause,
+    Update,
+}
+
 mod library;
-mod pointer;
-mod save;
 mod select;
 mod settings;
-mod toast;
 mod trim;
 
+#[cfg(windows)]
+#[path = "windows_host.rs"]
+mod host;
+#[cfg(not(windows))]
+use linux::{clips_folder, export, system as host};
+/// The windows name the screens and microphones through these.
+#[cfg(not(windows))]
+mod audio {
+    pub use crate::host::microphones;
+}
+#[cfg(not(windows))]
+mod engine {
+    pub use talis_shared::screens::{Screen, labels};
+
+    /// The desktop asks which screen to share: there is no list to choose from here.
+    pub fn screens() -> Vec<Screen> {
+        Vec::new()
+    }
+}
+#[cfg(not(windows))]
+mod save {
+    pub use crate::mark::sources;
+
+    /// A file that does not exist yet: saving twice in a second must not overwrite.
+    pub fn free_name(folder: &std::path::Path, name: &str) -> std::path::PathBuf {
+        let mut path = folder.join(format!("{name}.mp4"));
+        let mut n = 2;
+        while path.exists() {
+            path = folder.join(format!("{name} ({n}).mp4"));
+            n += 1;
+        }
+        path
+    }
+}
+
+#[cfg(not(windows))]
+mod linux;
+
+#[cfg(not(windows))]
+fn main() {
+    linux::main();
+}
+
+#[cfg(windows)]
+mod audio;
+mod config;
+mod mark;
+#[cfg(windows)]
+mod engine;
+#[cfg(windows)]
+mod export;
+#[cfg(windows)]
+mod game;
+#[cfg(windows)]
+mod install;
+#[cfg(windows)]
+mod pointer;
+#[cfg(windows)]
+mod save;
+#[cfg(windows)]
+mod toast;
+
+#[cfg(windows)]
 use std::{
     path::PathBuf,
     sync::{
@@ -26,12 +89,15 @@ use std::{
     },
 };
 
+#[cfg(windows)]
 use talis_shared::{
     controls,
     i18n::{tr, trf},
     log, setup, theme, update,
 };
+#[cfg(windows)]
 use windows::core::{HSTRING, PCWSTR, Result, w};
+#[cfg(windows)]
 use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
@@ -40,62 +106,90 @@ use windows::Win32::{
 };
 
 /// Name of the hidden window, so a second launch can find the running one.
+#[cfg(windows)]
 pub const CLASS: PCWSTR = w!("TalisReplayWindow");
+#[cfg(windows)]
 const WM_TRAY: u32 = WM_APP + 2;
 /// A save ended: wparam says whether it worked.
+#[cfg(windows)]
 pub const WM_SAVED: u32 = WM_APP + 3;
 /// The settings changed; answers whether the shortcut could be taken.
+#[cfg(windows)]
 pub const WM_RELOAD: u32 = WM_APP + 4;
+#[cfg(windows)]
 const HOTKEY: i32 = 1;
 /// Retries the shortcut while another program holds it.
+#[cfg(windows)]
 const RETRY: usize = 1;
 
 /// The message Windows sends when the taskbar is created again.
+#[cfg(windows)]
 static TASKBAR: AtomicU32 = AtomicU32::new(0);
 /// Holds the shortcut.
+#[cfg(windows)]
 static OURS: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 /// The clip of the last save that ended; none if it failed.
+#[cfg(windows)]
 static SAVED: Mutex<Option<PathBuf>> = Mutex::new(None);
+#[cfg(windows)]
 static ENGINE: std::sync::OnceLock<mpsc::Sender<engine::Command>> = std::sync::OnceLock::new();
 /// A recording is running.
+#[cfg(windows)]
 static RECORDING: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
 static PAUSED: AtomicBool = AtomicBool::new(false);
 /// A recording ended: wparam says nothing, the file is in `SAVED`.
+#[cfg(windows)]
 const WM_RECORDED: u32 = WM_APP + 5;
 /// Words from the updater to show on a card.
+#[cfg(windows)]
 const WM_NOTE: u32 = WM_APP + 6;
 /// Asked by the window: [`IDLE`], [`ROLLING`] or [`HELD`].
+#[cfg(windows)]
 pub const WM_STATE: u32 = WM_APP + 7;
 /// Holds the recording, or goes on with it.
+#[cfg(windows)]
 pub const WM_PAUSE: u32 = WM_APP + 8;
 /// The window's update button.
+#[cfg(windows)]
 pub const WM_UPDATE: u32 = WM_APP + 9;
 pub const IDLE: isize = 0;
 pub const ROLLING: isize = 1;
 pub const HELD: isize = 2;
-const RELEASES: update::Source = update::Source { app: "replay", asset: "TalisReplay-Setup.exe", version: env!("CARGO_PKG_VERSION") };
+const RELEASES: talis_shared::update::Source = talis_shared::update::Source { app: "replay", asset: if cfg!(windows) { "TalisReplay-Setup.exe" } else { "TalisReplay-linux-x86_64" }, version: env!("CARGO_PKG_VERSION") };
+#[cfg(windows)]
 static NOTE: Mutex<String> = Mutex::new(String::new());
+#[cfg(windows)]
 static NEWER: Mutex<Option<update::Release>> = Mutex::new(None);
 /// An update is under way.
+#[cfg(windows)]
 static UPDATING: AtomicBool = AtomicBool::new(false);
 /// Makes the dot of the recording icon go on and off.
+#[cfg(windows)]
 const BLINK: usize = 2;
+#[cfg(windows)]
 static LIT: AtomicBool = AtomicBool::new(true);
+#[cfg(windows)]
 const HOTKEY2: i32 = 2;
+#[cfg(windows)]
 const HOTKEY_RECORD: i32 = 3;
 
 /// Tells the tray, from any thread, how a save ended.
+#[cfg(windows)]
 pub fn saved(result: Result<PathBuf>) {
     tell(result, WM_SAVED);
 }
 
 /// The same when a recording ends, however it did.
+#[cfg(windows)]
 pub fn recorded(result: Result<PathBuf>) {
     RECORDING.store(false, Relaxed);
     tell(result, WM_RECORDED);
 }
 
+#[cfg(windows)]
 fn tell(result: Result<PathBuf>, message: u32) {
     if let Err(e) = &result {
         log::note("ERROR", &format!("saving failed: {:#010x}", e.code().0));
@@ -110,6 +204,7 @@ fn tell(result: Result<PathBuf>, message: u32) {
 }
 
 /// Stops a recording and waits for its file to be whole: without that it cannot be played.
+#[cfg(windows)]
 fn finish_recording() {
     if !RECORDING.load(Relaxed) {
         return;
@@ -126,6 +221,7 @@ fn finish_recording() {
 }
 
 /// Removes the oldest clips while the folder is over the chosen size.
+#[cfg(windows)]
 fn keep_within_limit() {
     let limit = u64::from(config::current().limit_gb) * 1_000_000_000;
     let Ok(folder) = clips_folder() else { return };
@@ -140,6 +236,7 @@ fn keep_within_limit() {
     }
 }
 
+#[cfg(windows)]
 pub fn clips_folder() -> Result<PathBuf> {
     let chosen = config::current().folder;
     if !chosen.is_empty() {
@@ -154,6 +251,7 @@ pub fn clips_folder() -> Result<PathBuf> {
 }
 
 /// A new file for what is on screen: in the folder of the game, when that is chosen.
+#[cfg(windows)]
 fn new_file(kind: &str) -> Result<PathBuf> {
     // Asked first: what is in front now is what the clip is of.
     let game = config::current().per_game.then(game::name).flatten();
@@ -164,6 +262,7 @@ fn new_file(kind: &str) -> Result<PathBuf> {
 }
 
 /// Asks the engine to write the last `seconds`.
+#[cfg(windows)]
 fn save(seconds: u32) {
     match new_file("Replay") {
         Ok(path) => {
@@ -176,6 +275,7 @@ fn save(seconds: u32) {
 }
 
 /// Starts a recording, or ends the one running.
+#[cfg(windows)]
 fn record(window: HWND) {
     let Some(engine) = ENGINE.get() else { return };
     if RECORDING.load(Relaxed) {
@@ -207,6 +307,7 @@ fn record(window: HWND) {
     }
 }
 
+#[cfg(windows)]
 fn icon_data(window: HWND) -> NOTIFYICONDATAW {
     NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
@@ -216,6 +317,7 @@ fn icon_data(window: HWND) -> NOTIFYICONDATAW {
     }
 }
 
+#[cfg(windows)]
 fn put(to: &mut [u16], text: &str) {
     let room = to.len() - 1;
     for (to, from) in to.iter_mut().zip(text.encode_utf16().take(room)) {
@@ -224,8 +326,15 @@ fn put(to: &mut [u16], text: &str) {
 }
 
 /// Puts or refreshes the icon next to the clock.
+#[cfg(windows)]
 fn show_icon(window: HWND) {
     let mut data = icon_data(window);
+    if !config::current().tray {
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &data);
+        }
+        return;
+    }
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     data.uCallbackMessage = WM_TRAY;
     let c = config::current();
@@ -260,6 +369,7 @@ fn show_icon(window: HWND) {
 }
 
 /// The icon with a red dot at the bottom right: recording.
+#[cfg(windows)]
 unsafe fn with_dot(icon: HICON, side: i32) -> Option<HICON> {
     unsafe {
         let info = BITMAPINFO {
@@ -294,6 +404,7 @@ unsafe fn with_dot(icon: HICON, side: i32) -> Option<HICON> {
 }
 
 /// The dot stays lit while held, and blinks again after.
+#[cfg(windows)]
 fn pause(window: HWND) {
     let Some(engine) = ENGINE.get().filter(|_| RECORDING.load(Relaxed)) else { return };
     let held = !PAUSED.fetch_xor(true, Relaxed);
@@ -310,6 +421,7 @@ fn pause(window: HWND) {
     show_icon(window);
 }
 
+#[cfg(windows)]
 fn register(window: HWND) {
     let c = config::current();
     let mut ours = true;
@@ -331,6 +443,7 @@ fn register(window: HWND) {
 }
 
 /// A card with words from another thread.
+#[cfg(windows)]
 fn say(window: usize, text: String) {
     if let Ok(mut note) = NOTE.lock() {
         *note = text;
@@ -340,11 +453,13 @@ fn say(window: usize, text: String) {
     }
 }
 
+#[cfg(windows)]
 fn message(text: &str) {
     unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(settings::TITLE), MB_ICONINFORMATION) };
 }
 
 /// Looks for a newer version and, if there is one, downloads and installs it.
+#[cfg(windows)]
 fn update_now(window: HWND) {
     // The installer it downloads closes this process.
     if RECORDING.load(Relaxed) {
@@ -370,6 +485,7 @@ fn update_now(window: HWND) {
 }
 
 /// On starting, the newest version installs itself: a security fix reaches everyone with the next restart.
+#[cfg(windows)]
 fn update_on_start(window: usize) {
     // At logon the network may not be up yet.
     let mut found = update::latest(&RELEASES);
@@ -411,12 +527,14 @@ fn update_on_start(window: usize) {
 }
 
 /// Opens the window in its own process, which gives its memory back when closed.
+#[cfg(windows)]
 fn show(page: &str) {
     if std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(page).spawn()).is_err() {
         log::note("ERROR", "the window could not be opened");
     }
 }
 
+#[cfg(windows)]
 fn menu(window: HWND) {
     const SAVE: usize = 1;
     const FOLDER: usize = 2;
@@ -475,6 +593,7 @@ fn menu(window: HWND) {
     }
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
         WM_STATE => {
@@ -546,6 +665,7 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
     LRESULT(0)
 }
 
+#[cfg(windows)]
 fn main() -> Result<()> {
     let exe = std::env::current_exe().unwrap_or_default().display().to_string().to_lowercase();
     let done = |result: std::io::Result<()>| {

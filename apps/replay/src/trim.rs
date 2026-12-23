@@ -56,7 +56,7 @@ fn forget_previews() {
 const PREVIEW_NAME: &str = "talis-replay-preview-";
 
 fn open(clip: &Path) -> Option<Player> {
-    Player::open(clip).inspect_err(|e| log::note("ERROR", &format!("playing failed: {:#010x}", e.code().0))).ok()
+    Player::open(clip).inspect_err(|e| log::note("ERROR", &format!("playing failed: {e}"))).ok()
 }
 
 /// A handle being dragged: the one at the end, or at the start.
@@ -245,7 +245,7 @@ impl Settings {
                     Ok(()) => this.change_player(Some(to), wanted, cx),
                     Err(e) => {
                         trim.mixing = false;
-                        log::note("ERROR", &format!("changing the sound failed: {:#010x}", e.code().0));
+                        log::note("ERROR", &format!("changing the sound failed: {e}"));
                         // Back to what is being heard.
                         for ((keep, volume), &heard) in trim.keep.iter_mut().zip(&mut trim.volume).zip(&trim.heard) {
                             *keep = heard > 0;
@@ -420,7 +420,7 @@ impl Settings {
                         this.refresh(cx);
                     }
                     Err(e) => {
-                        log::note("ERROR", &format!("saving the edit failed: {:#010x}", e.code().0));
+                        log::note("ERROR", &format!("saving the edit failed: {e}"));
                         if let Some(trim) = &mut this.library.trim {
                             (trim.saving, trim.failed) = (false, true);
                         }

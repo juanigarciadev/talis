@@ -1,4 +1,4 @@
-//! What the person chose, kept in %APPDATA%\Talis Replay\replay.toml, and what it costs.
+//! What the person chose, kept in %APPDATA%\Talis Replay\replay.toml (Linux: ~/.config/Talis Replay), and what it costs.
 
 use std::{
     path::PathBuf,
@@ -23,6 +23,12 @@ pub struct Config {
     /// Height of the recording; 0 keeps the screen's.
     pub height: u32,
     pub fps: u32,
+    /// Recordings are made with the settings of the clips. Off, with the three below: the clips run all the time and can
+    /// be light while a recording, made only when asked for, is not.
+    pub record_same: bool,
+    pub record_quality: u32,
+    pub record_height: u32,
+    pub record_fps: u32,
     pub audio: bool,
     pub mic: bool,
     /// Which microphone; empty follows the Windows default.
@@ -51,6 +57,8 @@ pub struct Config {
     /// Empty: Videos\Talis Clips.
     pub folder: String,
     pub card: bool,
+    /// The icon next to the clock.
+    pub tray: bool,
     pub sound: bool,
     /// Where the card shows: 0 top left, 1 top right, 2 bottom left, 3 bottom right.
     pub corner: u32,
@@ -58,7 +66,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { seconds: 30, quality: MEDIUM, height: 0, fps: 30, audio: true, mic: false, mic_device: String::new(), mic_volume: 100, tracks: true, careful: false, per_game: true, discord_mb: 10, cursor: true, shortcut: "Ctrl+Alt+S".into(), shortcut2: String::new(), seconds2: 120, record_shortcut: "Ctrl+Alt+R".into(), limit_gb: 0, monitor: String::new(), folder: String::new(), card: true, sound: true, corner: 1 }
+        Config { seconds: 30, quality: MEDIUM, height: 0, fps: 30, record_same: true, record_quality: HIGH, record_height: 0, record_fps: 60, audio: true, mic: false, mic_device: String::new(), mic_volume: 100, tracks: true, careful: false, per_game: true, discord_mb: 10, cursor: true, shortcut: "Ctrl+Alt+S".into(), shortcut2: String::new(), seconds2: 120, record_shortcut: "Ctrl+Alt+R".into(), limit_gb: 0, monitor: String::new(), folder: String::new(), card: true, tray: true, sound: true, corner: 1 }
     }
 }
 
@@ -78,10 +86,13 @@ impl Config {
         number("quality", &[LOW, MEDIUM, HIGH], &mut c.quality);
         number("height", &[0, 1080, 720], &mut c.height);
         number("fps", &[30, 60], &mut c.fps);
+        number("record_quality", &[LOW, MEDIUM, HIGH], &mut c.record_quality);
+        number("record_height", &[0, 1080, 720], &mut c.record_height);
+        number("record_fps", &[30, 60], &mut c.record_fps);
         number("corner", &[0, 1, 2, 3], &mut c.corner);
         number("mic_volume", &[50, 100, 150, 200], &mut c.mic_volume);
         number("discord_mb", &[10, 50, 500], &mut c.discord_mb);
-        for (key, to) in [("audio", &mut c.audio), ("mic", &mut c.mic), ("tracks", &mut c.tracks), ("careful", &mut c.careful), ("per_game", &mut c.per_game), ("cursor", &mut c.cursor), ("card", &mut c.card), ("sound", &mut c.sound)] {
+        for (key, to) in [("audio", &mut c.audio), ("mic", &mut c.mic), ("tracks", &mut c.tracks), ("careful", &mut c.careful), ("per_game", &mut c.per_game), ("cursor", &mut c.cursor), ("card", &mut c.card), ("tray", &mut c.tray), ("sound", &mut c.sound), ("record_same", &mut c.record_same)] {
             *to = table.get(key).and_then(|v| v.as_bool()).unwrap_or(*to);
         }
         if let Some(s) = table.get("shortcut").and_then(|v| v.as_str()).filter(|s| keys(s).is_some()) {
@@ -103,10 +114,10 @@ impl Config {
 
     pub fn text(&self) -> String {
         let mut t = toml::Table::new();
-        for (key, n) in [("seconds", self.seconds), ("quality", self.quality), ("height", self.height), ("fps", self.fps), ("corner", self.corner), ("mic_volume", self.mic_volume), ("discord_mb", self.discord_mb), ("seconds2", self.seconds2), ("limit_gb", self.limit_gb)] {
+        for (key, n) in [("seconds", self.seconds), ("quality", self.quality), ("height", self.height), ("fps", self.fps), ("corner", self.corner), ("mic_volume", self.mic_volume), ("discord_mb", self.discord_mb), ("seconds2", self.seconds2), ("limit_gb", self.limit_gb), ("record_quality", self.record_quality), ("record_height", self.record_height), ("record_fps", self.record_fps)] {
             t.insert(key.into(), i64::from(n).into());
         }
-        for (key, on) in [("audio", self.audio), ("mic", self.mic), ("tracks", self.tracks), ("careful", self.careful), ("per_game", self.per_game), ("cursor", self.cursor), ("card", self.card), ("sound", self.sound)] {
+        for (key, on) in [("audio", self.audio), ("mic", self.mic), ("tracks", self.tracks), ("careful", self.careful), ("per_game", self.per_game), ("cursor", self.cursor), ("card", self.card), ("tray", self.tray), ("sound", self.sound), ("record_same", self.record_same)] {
             t.insert(key.into(), on.into());
         }
         t.insert("shortcut".into(), self.shortcut.clone().into());
@@ -115,6 +126,14 @@ impl Config {
             t.insert(key.into(), text.clone().into());
         }
         t.to_string()
+    }
+
+    /// The settings a recording is made with: those of the clips, unless it has its own.
+    pub fn recording(&self) -> Config {
+        match self.record_same {
+            true => self.clone(),
+            false => Config { quality: self.record_quality, height: self.record_height, fps: self.record_fps, ..self.clone() },
+        }
     }
 
     /// The recorded size for a screen of `width` x `height`: never bigger, always even.
@@ -169,7 +188,11 @@ impl Config {
 }
 
 fn file() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|data| PathBuf::from(data).join("Talis Replay").join("replay.toml"))
+    #[cfg(windows)]
+    let data = std::env::var_os("APPDATA").map(PathBuf::from);
+    #[cfg(not(windows))]
+    let data = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| Some(std::env::home_dir()?.join(".config")));
+    data.map(|data| data.join("Talis Replay").join("replay.toml"))
 }
 
 fn read() -> Config {
@@ -203,9 +226,19 @@ mod tests {
 
     #[test]
     fn settings_survive_the_file_and_nonsense_keeps_defaults() {
-        let c = Config { seconds: 120, height: 720, audio: false, mic: true, mic_device: "{0.0.1}.{a}".into(), mic_volume: 150, tracks: false, careful: true, per_game: false, discord_mb: 50, shortcut: "Ctrl+Shift+S".into(), folder: r"D:\clips".into(), shortcut2: "Ctrl+Alt+D".into(), seconds2: 300, record_shortcut: String::new(), limit_gb: 10, monitor: r"\\.\DISPLAY2".into(), ..Default::default() };
+        let c = Config { seconds: 120, height: 720, audio: false, mic: true, mic_device: "{0.0.1}.{a}".into(), mic_volume: 150, tracks: false, careful: true, per_game: false, discord_mb: 50, shortcut: "Ctrl+Shift+S".into(), folder: r"D:\clips".into(), shortcut2: "Ctrl+Alt+D".into(), seconds2: 300, record_shortcut: String::new(), limit_gb: 10, record_same: false, record_quality: LOW, record_height: 1080, record_fps: 30, monitor: r"\\.\DISPLAY2".into(), ..Default::default() };
         assert_eq!(Config::parse(&c.text()), c);
         assert_eq!(Config::parse("seconds = 7\nfps = -1\nshortcut = \"S\"\nnope"), Config::default());
+    }
+
+    #[test]
+    fn a_recording_can_have_settings_of_its_own() {
+        let same = Config { quality: LOW, height: 720, fps: 30, record_quality: HIGH, record_height: 0, record_fps: 60, ..Default::default() };
+        assert_eq!(same.recording(), same);
+        let apart = Config { record_same: false, ..same };
+        let recording = apart.recording();
+        assert_eq!((recording.quality, recording.height, recording.fps), (HIGH, 0, 60));
+        assert!(!apart.records_like(&recording));
     }
 
     #[test]

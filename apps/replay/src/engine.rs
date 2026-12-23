@@ -462,6 +462,138 @@ impl Turner {
 }
 
 /// Records until something that cannot be kept going fails, or the monitor changes size.
+/// One encoding of the desktop picture: its size, its pace, its encoder and what came out of it. The clips are one;
+/// a recording with settings of its own adds another for as long as it lasts.
+struct Line {
+    video_context: ID3D11VideoContext,
+    processor: ID3D11VideoProcessor,
+    view: ID3D11VideoProcessorInputView,
+    pool: Vec<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)>,
+    /// When the monitor's card cannot compress: what carries each picture to the one that does.
+    bridge: Option<Bridge>,
+    encoder: IMFTransform,
+    codec: ICodecAPI,
+    events: IMFMediaEventGenerator,
+    fps: u32,
+    ring: VecDeque<Packet>,
+    /// How much of it is kept; 0 for whatever the settings ask for now.
+    span: i64,
+    fed: usize,
+    /// Frames the encoder is waiting for, whether the screen changed, and when one was last sent.
+    wanted: u32,
+    dirty: bool,
+    sent: i64,
+    force_key: bool,
+}
+
+impl Line {
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn new(adapter: &IDXGIAdapter1, other: Option<&IDXGIAdapter1>, device: &ID3D11Device, context: &ID3D11DeviceContext, composed: &ID3D11Texture2D, (width, height): (u32, u32), settings: &Config, span: i64) -> Result<Line> {
+        unsafe {
+            // What is recorded may be smaller than the screen: the video processor scales it.
+            let (out_width, out_height) = settings.size(width, height);
+            let bridge = match other {
+                Some(other) => Some(Bridge::new(other, device, out_width, out_height)?),
+                None => None,
+            };
+            let encoder = match (&bridge, other) {
+                (Some(bridge), Some(other)) => encoder(other, &bridge.device, out_width, out_height, settings)?,
+                _ => encoder(adapter, device, out_width, out_height, settings)?,
+            };
+            let codec: ICodecAPI = encoder.cast()?;
+
+            // Color conversion on the GPU: BGRA desktop -> NV12.
+            let video: ID3D11VideoDevice = device.cast()?;
+            let video_context: ID3D11VideoContext = context.cast()?;
+            let content = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
+                InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
+                InputWidth: width,
+                InputHeight: height,
+                OutputWidth: out_width,
+                OutputHeight: out_height,
+                Usage: D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
+                ..Default::default()
+            };
+            let enumerator = video.CreateVideoProcessorEnumerator(&content)?;
+            let processor = video.CreateVideoProcessor(&enumerator, 0)?;
+            // The same colors the file declares: full range RGB in, limited range BT.709 out.
+            let colors: ID3D11VideoContext1 = context.cast()?;
+            colors.VideoProcessorSetStreamColorSpace1(&processor, 0, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+            colors.VideoProcessorSetOutputColorSpace1(&processor, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709);
+            let mut view = None;
+            let in_desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC { ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D, ..Default::default() };
+            video.CreateVideoProcessorInputView(composed, &enumerator, &in_desc, Some(&mut view))?;
+            let view = view.ok_or(E_FAIL)?;
+            // shortcut: a fixed round of textures, assumes the encoder never holds 8 frames; track samples if clips show repeats
+            let mut pool = Vec::new();
+            for _ in 0..8 {
+                let t = texture(device, out_width, out_height, DXGI_FORMAT_NV12, 0)?;
+                let mut v = None;
+                let out_desc = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC { ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D, ..Default::default() };
+                video.CreateVideoProcessorOutputView(&t, &enumerator, &out_desc, Some(&mut v))?;
+                pool.push((t, v.ok_or(E_FAIL)?));
+            }
+
+            let events: IMFMediaEventGenerator = encoder.cast()?;
+            encoder.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
+            encoder.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
+            Ok(Line { video_context, processor, view, pool, bridge, encoder, codec, events, fps: settings.fps, ring: VecDeque::new(), span, fed: 0, wanted: 0, dirty: true, sent: 0, force_key: false })
+        }
+    }
+
+    unsafe fn take(&mut self) -> Result<()> {
+        let span = if self.span == 0 { i64::from(config::current().keep()) * SECOND } else { self.span };
+        unsafe { take_events(&self.events, &self.encoder, &mut self.ring, &mut self.wanted, span) }
+    }
+
+    /// Where `time` falls on this line's own pace, counted from `epoch`: the loop may tick faster than it.
+    fn on_pace(&self, epoch: i64, time: i64) -> i64 {
+        // A little over, so that rounding does not put a picture in the one before.
+        epoch + (time - epoch + 10) * i64::from(self.fps) / SECOND * SECOND / i64::from(self.fps)
+    }
+
+    /// Whether it takes a picture now. A still screen is not compressed again and again: one frame a second keeps
+    /// the clip whole.
+    fn ready(&self, epoch: i64, time: i64) -> bool {
+        let time = self.on_pace(epoch, time);
+        self.wanted > 0 && time > self.sent && (self.dirty || time - self.sent >= SECOND)
+    }
+
+    unsafe fn feed(&mut self, context: &ID3D11DeviceContext, epoch: i64, time: i64) -> Result<()> {
+        let time = self.on_pace(epoch, time);
+        unsafe {
+            let (nv12, out_view) = &self.pool[self.fed % self.pool.len()];
+            let mut stream = D3D11_VIDEO_PROCESSOR_STREAM {
+                Enable: true.into(),
+                pInputSurface: ManuallyDrop::new(Some(self.view.clone())),
+                ..Default::default()
+            };
+            let blit = self.video_context.VideoProcessorBlt(&self.processor, out_view, 0, std::slice::from_ref(&stream));
+            ManuallyDrop::drop(&mut stream.pInputSurface);
+            blit?;
+            let nv12 = match &self.bridge {
+                Some(bridge) => bridge.carry(context, nv12, self.fed)?,
+                None => nv12,
+            };
+
+            // Keyframes by time, not by count: the ring is cut at them.
+            if time / SECOND != self.sent / SECOND || std::mem::take(&mut self.force_key) {
+                self.codec.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32))?;
+            }
+            let sample = MFCreateSample()?;
+            sample.AddBuffer(&MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, nv12, 0, false)?)?;
+            sample.SetSampleTime(time)?;
+            sample.SetSampleDuration(SECOND / i64::from(self.fps))?;
+            self.encoder.ProcessInput(0, &sample, 0)?;
+        }
+        self.fed += 1;
+        self.wanted -= 1;
+        self.dirty = false;
+        self.sent = time;
+        Ok(())
+    }
+}
+
 unsafe fn session(requests: &Receiver<Command>, heard: &[(Source, Heard)]) -> Result<()> {
     unsafe {
         let (adapter, output) = chosen(&config::current().monitor)?;
@@ -473,50 +605,20 @@ unsafe fn session(requests: &Receiver<Command>, heard: &[(Source, Heard)]) -> Re
         // The size as it is seen on the desktop.
         let (width, height) = ((origin.right - origin.left) as u32, (origin.bottom - origin.top) as u32);
         let settings = config::current();
-        let fps = settings.fps;
-        // What is recorded may be smaller than the screen: the video processor scales it.
-        let (out_width, out_height) = settings.size(width, height);
+        let wanted_to_record = settings.recording();
+        // The loop goes at the faster of the two paces.
+        let tick = settings.fps.max(wanted_to_record.fps);
         // Of two graphics cards the monitor's may not be able to compress: the main one then does it.
-        let bridge = match compresses(&adapter, adapter.GetDesc1()?.AdapterLuid) {
+        let other = match compresses(&adapter, adapter.GetDesc1()?.AdapterLuid) {
             true => None,
-            false => {
-                let (other, _) = chosen("")?;
-                Some((Bridge::new(&other, &device, out_width, out_height)?, other))
-            }
+            false => Some(chosen("")?.0),
         };
-        let encoder = match &bridge {
-            Some((bridge, other)) => encoder(other, &bridge.device, out_width, out_height, &settings)?,
-            None => encoder(&adapter, &device, out_width, out_height, &settings)?,
-        };
-        let codec: ICodecAPI = encoder.cast()?;
 
-        // Color conversion on the GPU: BGRA desktop -> NV12.
-        let video: ID3D11VideoDevice = device.cast()?;
-        let video_context: ID3D11VideoContext = context.cast()?;
-        let content = D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
-            InputFrameFormat: D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
-            InputWidth: width,
-            InputHeight: height,
-            OutputWidth: out_width,
-            OutputHeight: out_height,
-            Usage: D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
-            ..Default::default()
-        };
-        let enumerator = video.CreateVideoProcessorEnumerator(&content)?;
-        let processor = video.CreateVideoProcessor(&enumerator, 0)?;
-        // The same colors the file declares: full range RGB in, limited range BT.709 out.
-        let colors: ID3D11VideoContext1 = context.cast()?;
-        colors.VideoProcessorSetStreamColorSpace1(&processor, 0, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
-        colors.VideoProcessorSetOutputColorSpace1(&processor, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709);
         // The latest desktop picture: repeated while nothing changes.
         let last = texture(&device, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 0)?;
         // The same with the pointer on top, which GDI draws on a small square.
         let composed = texture(&device, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 0)?;
         let patch = texture(&device, pointer::PATCH, pointer::PATCH, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_RESOURCE_MISC_GDI_COMPATIBLE.0 as u32)?;
-        let mut view = None;
-        let in_desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC { ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D, ..Default::default() };
-        video.CreateVideoProcessorInputView(&composed, &enumerator, &in_desc, Some(&mut view))?;
-        let view = view.ok_or(E_FAIL)?;
         let turn = match first.Rotation {
             DXGI_MODE_ROTATION_ROTATE90 => Some(D3D11_VIDEO_PROCESSOR_ROTATION_90),
             DXGI_MODE_ROTATION_ROTATE180 => Some(D3D11_VIDEO_PROCESSOR_ROTATION_180),
@@ -527,51 +629,43 @@ unsafe fn session(requests: &Receiver<Command>, heard: &[(Source, Heard)]) -> Re
             Some(rotation) => Some(Turner::new(&device, &context, &last, rotation, (width, height))?),
             None => None,
         };
-        // shortcut: a fixed round of textures, assumes the encoder never holds 8 frames; track samples if clips show repeats
-        let mut pool = Vec::new();
-        for _ in 0..8 {
-            let t = texture(&device, out_width, out_height, DXGI_FORMAT_NV12, 0)?;
-            let mut v = None;
-            let out_desc = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC { ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D, ..Default::default() };
-            video.CreateVideoProcessorOutputView(&t, &enumerator, &out_desc, Some(&mut v))?;
-            pool.push((t, v.ok_or(E_FAIL)?));
-        }
-
-        let events: IMFMediaEventGenerator = encoder.cast()?;
-        encoder.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
-        encoder.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
+        let mut clips = Line::new(&adapter, other.as_ref(), &device, &context, &composed, (width, height), &settings, 0)?;
 
         let (start, epoch) = (Instant::now(), audio::now());
-        let mut ring: VecDeque<Packet> = VecDeque::new();
-        let (mut fed, mut slot) = (0usize, 0i64);
-        // Frames the encoder is waiting for, whether the screen changed, and when one was last sent.
-        let (mut wanted, mut dirty, mut sent) = (0u32, true, 0i64);
+        let mut slot = 0i64;
         let mut drawn = None;
         let mut recording: Option<Recording> = None;
-        let mut force_key = false;
+        // The recording's own encoding, when its settings are not those of the clips.
+        let mut own: Option<Line> = None;
         loop {
             slot += 1;
-            let due = Duration::from_nanos(slot as u64 * 1_000_000_000 / fps as u64);
+            let due = Duration::from_nanos(slot as u64 * 1_000_000_000 / tick as u64);
             // While the encoder has not asked for the next frame, stay attentive: it asks a moment after
             // its output is taken, and looking only once a frame fed it every other one.
             loop {
-                take_events(&events, &encoder, &mut ring, &mut wanted)?;
+                clips.take()?;
+                if let Some(line) = &mut own {
+                    line.take()?;
+                }
                 let left = due.saturating_sub(start.elapsed());
                 if left.is_zero() {
                     break;
                 }
-                std::thread::sleep(if wanted == 0 { left.min(Duration::from_millis(2)) } else { left });
+                std::thread::sleep(if clips.wanted == 0 || own.as_ref().is_some_and(|l| l.wanted == 0) { left.min(Duration::from_millis(2)) } else { left });
             }
             // Late by more than a frame: skip slots so timestamps stay on the wall clock.
-            slot = slot.max((start.elapsed().as_nanos() * fps as u128 / 1_000_000_000) as i64);
-            let time = epoch + slot * SECOND / fps as i64;
+            slot = slot.max((start.elapsed().as_nanos() * tick as u128 / 1_000_000_000) as i64);
+            let time = epoch + slot * SECOND / tick as i64;
             // A recording is not cut short by a change in the settings: that waits for it to end.
-            if recording.is_none() && slot % fps as i64 == 0 && !config::current().records_like(&settings) {
-                return Ok(());
+            if recording.is_none() && slot % tick as i64 == 0 {
+                let now = config::current();
+                if !now.records_like(&settings) || !now.recording().records_like(&wanted_to_record) {
+                    return Ok(());
+                }
             }
 
             // Lost on lock screens and full screen switches: ask again, keeping what is in memory.
-            if duplication.is_none() && slot % (fps as i64 / 4) == 0 {
+            if duplication.is_none() && slot % (tick as i64 / 4) == 0 {
                 duplication = output.DuplicateOutput(&device).ok();
                 if let Some(d) = &duplication {
                     let now = d.GetDesc();
@@ -590,7 +684,10 @@ unsafe fn session(requests: &Receiver<Command>, heard: &[(Source, Heard)]) -> Re
                                 Some(turner) => turner.stand(&context, &desktop)?,
                                 None => context.CopyResource(&last, &desktop),
                             }
-                            dirty = true;
+                            clips.dirty = true;
+                            if let Some(line) = &mut own {
+                                line.dirty = true;
+                            }
                         }
                         if d.ReleaseFrame().is_err() {
                             duplication = None;
@@ -601,7 +698,7 @@ unsafe fn session(requests: &Receiver<Command>, heard: &[(Source, Heard)]) -> Re
                 }
             }
             // A new size needs a new session; this is how a lost output reports it too.
-            if slot % fps as i64 == 0 {
+            if slot % tick as i64 == 0 {
                 let at = output.GetDesc()?.DesktopCoordinates;
                 if (at.right - at.left, at.bottom - at.top) != (width as i32, height as i32) || (at.left, at.top) != (origin.left, origin.top) {
                     return Ok(());
@@ -609,64 +706,57 @@ unsafe fn session(requests: &Receiver<Command>, heard: &[(Source, Heard)]) -> Re
             }
 
             let shown = config::current().cursor.then(pointer::current).flatten().map(|p| p.from(origin.left, origin.top));
-            dirty |= shown != drawn;
+            if shown != drawn {
+                clips.dirty = true;
+                if let Some(line) = &mut own {
+                    line.dirty = true;
+                }
+            }
 
-            // A still screen is not compressed again and again: one frame a second keeps the clip whole.
-            if wanted > 0 && (dirty || time - sent >= SECOND) {
+            let due_clips = clips.ready(epoch, time);
+            let due_own = own.as_ref().is_some_and(|line| line.ready(epoch, time));
+            if due_clips || due_own {
                 context.CopyResource(&composed, &last);
                 if let Some(shown) = shown {
                     // Some cursors cannot be drawn: the frame goes without it.
                     let _ = pointer::draw(&context, &composed, &patch, shown, width, height);
                 }
                 drawn = shown;
-                let (nv12, out_view) = &pool[fed % pool.len()];
-                let mut stream = D3D11_VIDEO_PROCESSOR_STREAM {
-                    Enable: true.into(),
-                    pInputSurface: ManuallyDrop::new(Some(view.clone())),
-                    ..Default::default()
-                };
-                let blit = video_context.VideoProcessorBlt(&processor, out_view, 0, std::slice::from_ref(&stream));
-                ManuallyDrop::drop(&mut stream.pInputSurface);
-                blit?;
-                let nv12 = match &bridge {
-                    Some((bridge, _)) => bridge.carry(&context, nv12, fed)?,
-                    None => nv12,
-                };
-
-                // Keyframes by time, not by count: the ring is cut at them.
-                if time / SECOND != sent / SECOND || std::mem::take(&mut force_key) {
-                    codec.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32))?;
+                if due_clips {
+                    clips.feed(&context, epoch, time)?;
                 }
-                let sample = MFCreateSample()?;
-                sample.AddBuffer(&MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, nv12, 0, false)?)?;
-                sample.SetSampleTime(time)?;
-                sample.SetSampleDuration(SECOND / fps as i64)?;
-                encoder.ProcessInput(0, &sample, 0)?;
-                fed += 1;
-                wanted -= 1;
-                dirty = false;
-                sent = time;
+                if due_own
+                    && let Some(line) = &mut own
+                    && let Err(e) = line.feed(&context, epoch, time)
+                {
+                    // The clips go on without it.
+                    if let Some(one) = &mut recording {
+                        one.failed = Some(e);
+                    }
+                    (recording, own) = (None, None);
+                }
             }
 
             if let Some(one) = &mut recording {
+                let line = own.as_ref().unwrap_or(&clips);
                 let done = one
-                    .pictures(&ring, || encoder.GetOutputCurrentType(0))
+                    .pictures(&line.ring, || line.encoder.GetOutputCurrentType(0))
                     // The sound runs a second behind: what plays now has not all arrived.
-                    .and_then(|()| if slot % fps as i64 == 0 { one.sound(audio::now() - SECOND) } else { Ok(()) });
+                    .and_then(|()| if slot % tick as i64 == 0 { one.sound(audio::now() - SECOND) } else { Ok(()) });
                 if let Err(e) = done {
                     one.failed = Some(e);
-                    recording = None;
+                    (recording, own) = (None, None);
                 }
             }
 
             match requests.try_recv() {
                 // A snapshot goes to another thread, recording continues.
                 Ok(Command::Save(path, seconds)) => {
-                    let format = Shared(encoder.GetOutputCurrentType(0)?);
+                    let format = Shared(clips.encoder.GetOutputCurrentType(0)?);
                     // Only the length asked for: the ring may hold more.
-                    let from = ring.back().map_or(0, |p| p.time) - i64::from(seconds) * SECOND;
-                    let skip = ring.iter().rposition(|p| p.key && p.time <= from).unwrap_or(0);
-                    let clip: Vec<Packet> = ring.iter().skip(skip).cloned().collect();
+                    let from = clips.ring.back().map_or(0, |p| p.time) - i64::from(seconds) * SECOND;
+                    let skip = clips.ring.iter().rposition(|p| p.key && p.time <= from).unwrap_or(0);
+                    let clip: Vec<Packet> = clips.ring.iter().skip(skip).cloned().collect();
                     let now = config::current();
                     let sound: Vec<save::Sound> = heard
                         .iter()
@@ -678,7 +768,7 @@ unsafe fn session(requests: &Receiver<Command>, heard: &[(Source, Heard)]) -> Re
                             (on && (*source != Source::Voice || !chunks.is_empty())).then_some(save::Sound { name: name_of(*source), chunks, volume })
                         })
                         .collect();
-                    let end = time + SECOND / fps as i64;
+                    let end = time + SECOND / i64::from(clips.fps);
                     std::thread::spawn(move || {
                         let format = format;
                         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -696,27 +786,43 @@ unsafe fn session(requests: &Receiver<Command>, heard: &[(Source, Heard)]) -> Re
                         })
                         .map(|(source, ring)| (*source, ring.clone()))
                         .collect();
-                    force_key = true;
-                    dirty = true;
-                    recording = Some(Recording { path, heard, writer: None, start: 0, pending: None, sound_to: 0, asked: ring.back().map_or(0, |p| p.time), paused: false, cut: None, failed: None });
+                    let wanted = now.recording();
+                    if !settings.records_like(&wanted) {
+                        match Line::new(&adapter, other.as_ref(), &device, &context, &composed, (width, height), &wanted, 2 * SECOND) {
+                            Ok(line) => own = Some(line),
+                            Err(e) => {
+                                crate::recorded(Err(e));
+                                continue;
+                            }
+                        }
+                    }
+                    let line = own.as_mut().unwrap_or(&mut clips);
+                    (line.force_key, line.dirty) = (true, true);
+                    let asked = line.ring.back().map_or(0, |p| p.time);
+                    recording = Some(Recording { path, heard, writer: None, start: 0, pending: None, sound_to: 0, asked, paused: false, cut: None, failed: None });
                 }
                 Ok(Command::Pause(hold)) => {
                     if let Some(one) = &mut recording {
+                        let line = own.as_mut().unwrap_or(&mut clips);
                         let done = match (hold, one.paused) {
-                            (true, false) => one.pause(SECOND / fps as i64),
+                            (true, false) => one.pause(SECOND / i64::from(line.fps)),
                             (false, true) => {
-                                (force_key, dirty) = (true, true);
+                                (line.force_key, line.dirty) = (true, true);
                                 one.resume(time)
                             }
                             _ => Ok(()),
                         };
                         if let Err(e) = done {
                             one.failed = Some(e);
-                            recording = None;
+                            (recording, own) = (None, None);
                         }
                     }
                 }
-                Ok(Command::Stop) => recording = None,
+                // The file is closed before its encoder goes.
+                Ok(Command::Stop) => {
+                    recording = None;
+                    own = None;
+                }
                 _ => {}
             }
         }
@@ -724,7 +830,7 @@ unsafe fn session(requests: &Receiver<Command>, heard: &[(Source, Heard)]) -> Re
 }
 
 /// Stores what the encoder finished and counts the frames it asks for, without waiting.
-unsafe fn take_events(events: &IMFMediaEventGenerator, encoder: &IMFTransform, ring: &mut VecDeque<Packet>, wanted: &mut u32) -> Result<()> {
+unsafe fn take_events(events: &IMFMediaEventGenerator, encoder: &IMFTransform, ring: &mut VecDeque<Packet>, wanted: &mut u32, span: i64) -> Result<()> {
     unsafe {
         loop {
             let event = match events.GetEvent(MF_EVENT_FLAG_NO_WAIT) {
@@ -738,7 +844,7 @@ unsafe fn take_events(events: &IMFMediaEventGenerator, encoder: &IMFTransform, r
             } else if kind == METransformHaveOutput.0 {
                 if let Some(packet) = output_packet(encoder)? {
                     ring.push_back(packet);
-                    trim(ring, i64::from(config::current().keep()) * SECOND);
+                    trim(ring, span);
                 }
             }
         }

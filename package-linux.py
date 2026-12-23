@@ -19,10 +19,14 @@ APPS = {
     "files": ("Talis Files", "TalisFiles", "A fast file explorer", "System;FileManager;", "MimeType=inode/directory;\n"),
     "shot": ("Talis Shot", "TalisShot", "Screenshots you can draw on", "Graphics;Utility;", ""),
     "notes": ("Talis Notes", "TalisNotes", "Notes in markdown or plain text", "Office;TextEditor;", "MimeType=text/markdown;text/plain;\n"),
+    "replay": ("Talis Replay", "TalisReplay", "Saves what just happened on screen", "AudioVideo;Video;", ""),
     "hub": ("Talis", "Talis", "Installs and updates the Talis programs", "Utility;", ""),
 }
 DEPENDS = "libxkbcommon0, libxkbcommon-x11-0, libxcb1, libvulkan1, libfontconfig1, libwayland-client0"
-DEPENDS_APP = {"shot": ", wl-clipboard", "files": ", ffmpeg"}
+DEPENDS_APP = {"shot": ", wl-clipboard", "files": ", ffmpeg",
+               "replay": ", libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-pipewire, pipewire-bin, ffmpeg, wl-clipboard"}
+# What the .rpm asks for besides what every program needs.
+REQUIRES_APP = {"replay": ", gstreamer1, gstreamer1-plugins-base, gstreamer1-plugins-good, gstreamer1-plugins-bad-free, pipewire-gstreamer, pipewire-utils, /usr/bin/ffmpeg, wl-clipboard"}
 
 
 def main():
@@ -127,7 +131,7 @@ Summary: {summary}
 License: MIT
 URL: https://github.com/juanigarciadev/talis
 AutoReqProv: no
-Requires: libxkbcommon, libxkbcommon-x11, libxcb, vulkan-loader, fontconfig, libwayland-client
+Requires: libxkbcommon, libxkbcommon-x11, libxcb, vulkan-loader, fontconfig, libwayland-client{REQUIRES_APP.get(app, "")}
 Recommends: {"wl-clipboard" if app == "shot" else "ffmpeg-free" if app == "files" else "libxkbcommon"}
 
 %description

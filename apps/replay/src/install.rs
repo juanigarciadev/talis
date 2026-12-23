@@ -15,7 +15,8 @@ use windows::Win32::{
     UI::WindowsAndMessaging::*,
 };
 
-use crate::settings::{AUTOSTART, RUN, TITLE, autostarts};
+use crate::host::RUN;
+use crate::settings::{AUTOSTART, TITLE, autostarts};
 
 const APP: &str = "Talis Replay";
 const EXE: &str = "talis-replay.exe";
@@ -137,8 +138,14 @@ pub fn product() -> setup::Product {
         version: env!("CARGO_PKG_VERSION"),
         icon: Lucide::Rewind,
         installed: installed(),
-        choices: vec![setup::Choice { icon: Lucide::Power, title: tr("Start with Windows", "Arrancar con Windows").into(), detail: tr("So it is always ready to save.", "Para que siempre esté listo para guardar.").into(), on: proposed() }],
-        install: |on| install(on[0]),
+        choices: vec![setup::Choice { icon: Lucide::Power, title: tr("Start with Windows", "Arrancar con Windows").into(), detail: tr("So it is always ready to save.", "Para que siempre esté listo para guardar.").into(), on: proposed() }, talis_shared::tray::choice(autostarts() && crate::config::current().tray)],
+        // The icon is that of the recorder.
+        install: |on| {
+            let mut chosen = crate::config::current();
+            chosen.tray = on[1];
+            crate::config::save(&chosen);
+            install(on[0] || on[1])
+        },
         open: open_clips,
         tip: Some(setup::Tip {
             choice: 0,

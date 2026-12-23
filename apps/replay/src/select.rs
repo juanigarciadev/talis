@@ -9,10 +9,7 @@ use talis_shared::{
     log,
     theme::{self, Lucide, Palette, lucide},
 };
-use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
-use windows::core::HSTRING;
 
-use crate::export;
 use crate::library::{GAP, SIDE, Shown, row_height};
 use crate::settings::Settings;
 
@@ -184,7 +181,7 @@ impl Settings {
 
     fn copy_picked(&mut self, cx: &mut Context<Self>) {
         let chosen = self.library.picked.in_order();
-        let done = unsafe { FindWindowW(None, &HSTRING::from(crate::settings::TITLE)) }.and_then(|window| export::copy(&chosen, window));
+        let done = crate::library::copy(&chosen);
         match done {
             Ok(()) => self.library.picked.copied = true,
             Err(e) => log::note("WARN", &format!("could not copy the clips: {e}")),

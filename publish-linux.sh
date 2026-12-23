@@ -10,8 +10,9 @@ case "$app" in
     files) name="Talis Files"; stem=TalisFiles; slug=talis-files; setup=TalisFiles-Setup.exe ;;
     shot) name="Talis Shot"; stem=TalisShot; slug=talis-shot; setup=TalisShot-Setup.exe ;;
     notes) name="Talis Notes"; stem=TalisNotes; slug=talis-notes; setup=TalisNotes-Setup.exe ;;
+    replay) name="Talis Replay"; stem=TalisReplay; slug=talis-replay; setup=TalisReplay-Setup.exe ;;
     hub) name="Talis"; stem=Talis; slug=talis; setup=Talis.exe ;;
-    *) echo "unknown program: $app (replay has no Linux version yet: use publish.sh from Windows)"; exit 1 ;;
+    *) echo "unknown program: $app"; exit 1 ;;
 esac
 echo "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "invalid version: $version"; exit 1; }
 cd "$(dirname "$0")"

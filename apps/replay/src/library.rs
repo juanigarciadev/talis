@@ -2,7 +2,6 @@
 
 use std::{
     collections::HashMap,
-    os::windows::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant, SystemTime},
@@ -23,19 +22,25 @@ use talis_shared::{
     recycle::recycle,
     theme::{self, Lucide, Palette, lucide},
 };
+#[cfg(windows)]
 use windows::Win32::{
     Foundation::{PROPERTYKEY, SIZE},
     Graphics::Gdi::*,
     System::Com::*,
     UI::{Shell::*, WindowsAndMessaging::*},
 };
+#[cfg(windows)]
 use windows::core::{GUID, HSTRING, PCWSTR};
 
 use crate::export;
+#[cfg(not(windows))]
+pub use crate::export::copy;
+#[cfg(not(windows))]
+use talis_shared::player::image_of;
 use crate::save;
 use crate::select::{Picked, Sweeping};
 use crate::settings::{Settings, tell_recorder};
-use crate::{HELD, HOTKEY, HOTKEY_RECORD, IDLE, ROLLING, WM_PAUSE};
+use crate::{HELD, IDLE, Order, ROLLING};
 use crate::trim::Trim;
 
 /// Seconds the menu of a clip takes to come and go.
@@ -45,6 +50,7 @@ pub const CARD: f32 = 272.0;
 /// The margin at each side of the grid.
 pub const SIDE: f32 = 20.0;
 /// The size thumbnails are asked at, for the widest cards.
+#[cfg(windows)]
 const PICTURE: (u32, u32) = (384, 216);
 pub const GAP: f32 = 12.0;
 const DETAILS: f32 = 52.0;
@@ -70,6 +76,7 @@ const DISCORD: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 const SLIDE: f32 = 0.22;
 const COLLAPSE: f32 = 0.18;
 /// System.Media.Duration, in 100 ns.
+#[cfg(windows)]
 const DURATION: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x64440490_4c8b_11d1_8b70_080036b11a03), pid: 3 };
 
 #[derive(Clone, PartialEq)]
@@ -179,8 +186,15 @@ pub fn scan(folder: &Path) -> Vec<Clip> {
     clips
 }
 
-/// Asking not to share it with writers fails while one has it open.
+#[cfg(not(windows))]
 fn writing(path: &Path) -> bool {
+    crate::host::being_written().is_some_and(|file| file == path)
+}
+
+/// Asking not to share it with writers fails while one has it open.
+#[cfg(windows)]
+fn writing(path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt as _;
     const FILE_SHARE_READ: u32 = 1;
     std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(path).is_err_and(|e| e.raw_os_error() == Some(32))
 }
@@ -216,6 +230,11 @@ fn rename(path: &Path, typed: &str) -> std::io::Result<PathBuf> {
     }
     std::fs::rename(path, &to)?;
     Ok(to)
+}
+
+#[cfg(windows)]
+pub fn copy(files: &[PathBuf]) -> windows::core::Result<()> {
+    export::copy(files, unsafe { FindWindowW(None, &HSTRING::from(crate::settings::TITLE)) }?)
 }
 
 /// A clip with the name the program gave it goes without the word in front.
@@ -284,6 +303,21 @@ fn length(seconds: u64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
+/// Picture and duration of one clip. Call off the window thread.
+#[cfg(not(windows))]
+pub fn read(path: &Path) -> Info {
+    let seconds = export::seconds(path).unwrap_or(0.0);
+    let picture = image_of(export::frame(path, (seconds / 3.0).min(2.0)));
+    Info { picture, seconds: seconds as u64, sources: save::sources(path) }
+}
+
+#[cfg(not(windows))]
+pub fn open(path: &Path) {
+    // The default action: the person's player, or their file manager for a folder.
+    let _ = std::process::Command::new("xdg-open").arg(path).spawn().map(|mut child| std::thread::spawn(move || child.wait()));
+}
+
+#[cfg(windows)]
 unsafe fn picture(item: &IShellItem2) -> Option<Arc<RenderImage>> {
     unsafe {
         let factory: IShellItemImageFactory = windows::core::Interface::cast(item).ok()?;
@@ -317,6 +351,7 @@ unsafe fn picture(item: &IShellItem2) -> Option<Arc<RenderImage>> {
     }
 }
 
+#[cfg(windows)]
 /// Picture and duration of one clip. Call off the window thread.
 pub fn read(path: &Path) -> Info {
     unsafe {
@@ -326,6 +361,7 @@ pub fn read(path: &Path) -> Info {
     }
 }
 
+#[cfg(windows)]
 pub fn open(path: &Path) {
     // The default action: the person's player, or their file manager for a folder.
     let path = HSTRING::from(path);
@@ -334,6 +370,12 @@ pub fn open(path: &Path) {
     });
 }
 
+#[cfg(not(windows))]
+fn apart(work: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(work);
+}
+
+#[cfg(windows)]
 /// For calls into the Windows shell: they go on attending the window's messages, and from inside one of its
 /// events the timers would find it taken and close the program.
 fn apart(work: impl FnOnce() + Send + 'static) {
@@ -406,14 +448,14 @@ impl Settings {
         let last = if seconds < 60 { format!("{seconds} s") } else { format!("{} min", seconds / 60) };
         let mut buttons = vec![
             button("clip-now", Lucide::Rewind, trf!("Save last {last}", "Guardar últimos {last}"), p.accent_text)
-                .on_click(cx.listener(|_, _, _, _| tell_recorder(WM_HOTKEY, HOTKEY))),
+                .on_click(cx.listener(|_, _, _, _| tell_recorder(Order::Save))),
         ];
         if state == IDLE {
-            buttons.push(button("record", Lucide::Circle, tr("Record", "Grabar").to_owned(), p.danger).on_click(cx.listener(|_, _, _, _| tell_recorder(WM_HOTKEY, HOTKEY_RECORD))));
+            buttons.push(button("record", Lucide::Circle, tr("Record", "Grabar").to_owned(), p.danger).on_click(cx.listener(|_, _, _, _| tell_recorder(Order::Record))));
         } else {
             let (icon, label) = if state == HELD { (Lucide::Play, tr("Resume", "Reanudar")) } else { (Lucide::Pause, tr("Pause", "Pausar")) };
-            buttons.push(button("pause", icon, label.to_owned(), p.text).on_click(cx.listener(|_, _, _, _| tell_recorder(WM_PAUSE, 0))));
-            buttons.push(button("stop", Lucide::Square, tr("Finish", "Finalizar").to_owned(), p.danger).on_click(cx.listener(|_, _, _, _| tell_recorder(WM_HOTKEY, HOTKEY_RECORD))));
+            buttons.push(button("pause", icon, label.to_owned(), p.text).on_click(cx.listener(|_, _, _, _| tell_recorder(Order::Pause))));
+            buttons.push(button("stop", Lucide::Square, tr("Finish", "Finalizar").to_owned(), p.danger).on_click(cx.listener(|_, _, _, _| tell_recorder(Order::Record))));
         }
         buttons
     }
@@ -660,7 +702,7 @@ impl Settings {
 
     /// The file itself, to paste it anywhere.
     fn copy(&mut self, clip: PathBuf, cx: &mut Context<Self>) {
-        let done = unsafe { FindWindowW(None, &HSTRING::from(crate::settings::TITLE)) }.and_then(|window| export::copy(std::slice::from_ref(&clip), window));
+        let done = copy(std::slice::from_ref(&clip));
         if let Err(e) = &done {
             log::note("WARN", &format!("could not copy the clip: {e}"));
         }
@@ -679,9 +721,9 @@ impl Settings {
             let from = clip.clone();
             let made = cx.background_executor().spawn(async move { export::fit(&from, limit) }).await;
             let _ = this.update(cx, |this, cx| {
-                let copied = made.and_then(|file| export::copy(&[file], unsafe { FindWindowW(None, &HSTRING::from(crate::settings::TITLE)) }?));
+                let copied = made.and_then(|file| copy(&[file]));
                 if let Err(e) = &copied {
-                    log::note("ERROR", &format!("exporting failed: {:#010x}", e.code().0));
+                    log::note("ERROR", &format!("exporting failed: {e}"));
                 }
                 this.library.exporting = None;
                 this.tell(clip, copied.is_ok(), cx);
@@ -1048,6 +1090,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(folder);
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_file_being_written_is_told_apart() {
         let file = std::env::temp_dir().join(format!("talis-replay-writing-{}", std::process::id()));
