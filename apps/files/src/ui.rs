@@ -2884,7 +2884,9 @@ impl Explorer {
         let favorites = self.app.favorites.len();
         let accent = p.accent_text;
         for (i, (icon, label, path)) in self.app.places.clone().into_iter().enumerate() {
-            let current = dir == path;
+            // "Recent" and a tag are lists over the folder one was in: that folder is not what is being looked at.
+            let listed = matches!(self.app.shown(), Some(extras::Shown::Recent | extras::Shown::Tag(_)));
+            let current = dir == path && !listed;
             let target = path.clone();
             let pinned = i < favorites;
             // For a drive its name and how full it is are shown.

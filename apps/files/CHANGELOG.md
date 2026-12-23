@@ -14,6 +14,7 @@
 
 ### Fixes
 
+- In "Recent" or a tag, the folder one was in no longer stays highlighted in the sidebar.
 - On Linux, the right click on empty space has "New": folder, text, Markdown and OpenDocument files, scripts, a web
   page and copies of your templates.
 - "New vault" is inside "New".
