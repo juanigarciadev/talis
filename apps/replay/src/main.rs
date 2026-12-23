@@ -12,6 +12,7 @@ pub enum Order {
     Update,
 }
 
+mod note;
 mod library;
 mod select;
 mod settings;
@@ -217,6 +218,19 @@ fn finish_recording() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// The program's own note, played without waiting for it.
+#[cfg(windows)]
+fn chime() {
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+    // It is read while it plays: kept for as long as the program runs.
+    static NOTE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let wav = NOTE.get_or_init(note::wav);
+    unsafe {
+        // With `SND_MEMORY` the pointer is to the sound itself, not to a name.
+        let _ = PlaySoundW(windows::core::PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
     }
 }
 
@@ -634,8 +648,12 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
             }
             let c = config::current();
             if c.sound {
-                unsafe {
-                    let _ = MessageBeep(if clip.is_some() { MB_ICONASTERISK } else { MB_ICONHAND });
+                match clip {
+                    Some(_) => chime(),
+                    // A failure keeps the system's own sound for it.
+                    None => unsafe {
+                        let _ = MessageBeep(MB_ICONHAND);
+                    },
                 }
             }
             if c.card {
