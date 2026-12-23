@@ -1561,13 +1561,15 @@ impl App {
     /// Folders other launches sent to this window: each one in a new tab.
     fn receive_opened(&mut self) {
         for text in system::take_inbox() {
-            // A request to the program itself ("--quit-if-idle"), not a folder: with a window open it does not apply.
-            if text.starts_with("--") {
+            // "Show in folder" of another program: its folder, with it selected, even if it is a folder itself.
+            let reveal = text.strip_prefix("--reveal=");
+            // Another request to the program itself ("--quit-if-idle"), not a folder: with a window open it does not apply.
+            if reveal.is_none() && text.starts_with("--") {
                 continue;
             }
             self.front = true;
-            let mut path = PathBuf::from(text.trim().trim_matches('"'));
-            let file = path.is_file().then(|| path.clone());
+            let mut path = PathBuf::from(reveal.unwrap_or_else(|| text.trim().trim_matches('"')));
+            let file = (reveal.is_some() || path.is_file()).then(|| path.clone());
             if file.is_some() {
                 path.pop();
             }

@@ -145,21 +145,128 @@ pub fn listen(wake: Wake) {
         return;
     }
     let Some(listener) = LISTENER.lock().ok().and_then(|mut l| l.take()) else { return };
+    std::thread::spawn(serve_file_manager);
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let mut text = String::new();
             // A launch sends one short line: a stuck one cannot hold the others.
             let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
             if stream.take(1 << 16).read_to_string(&mut text).is_ok() {
-                if let Ok(mut inbox) = INBOX.lock() {
-                    inbox.push(text);
-                }
-                if let Some(wake) = WAKE.lock().ok().and_then(|w| w.clone()) {
-                    wake.ping();
+                match text.as_str() {
+                    // The default explorer was chosen by another process.
+                    FILE_MANAGER => serve_file_manager(),
+                    _ => deliver(text),
                 }
             }
         }
     });
+}
+
+/// Leaves `text` for the window and tells whoever is waiting.
+fn deliver(text: String) {
+    if let Ok(mut inbox) = INBOX.lock() {
+        inbox.push(text);
+    }
+    if let Some(wake) = WAKE.lock().ok().and_then(|w| w.clone()) {
+        wake.ping();
+    }
+}
+
+/// What a launch sends to the resident program when the default explorer changes.
+const FILE_MANAGER: &str = "--file-manager";
+const FILE_MANAGER_NAME: &str = "org.freedesktop.FileManager1";
+
+/// "Show in folder" of browsers and other programs: they ask whoever has this name on the session bus.
+struct FileManager;
+
+#[zbus::interface(name = "org.freedesktop.FileManager1")]
+impl FileManager {
+    fn show_folders(&self, uris: Vec<String>, _startup_id: &str) {
+        for path in uris.iter().filter_map(|uri| local_path(uri)) {
+            deliver(path);
+        }
+    }
+
+    fn show_items(&self, uris: Vec<String>, _startup_id: &str) {
+        // One window tab for each folder, however many of its items are asked for.
+        let mut seen = std::collections::HashSet::new();
+        for path in uris.iter().filter_map(|uri| local_path(uri)) {
+            if seen.insert(std::path::Path::new(&path).parent().map(std::path::Path::to_path_buf)) {
+                deliver(format!("--reveal={path}"));
+            }
+        }
+    }
+
+    fn show_item_properties(&self, uris: Vec<String>, startup_id: &str) {
+        self.show_items(uris, startup_id);
+    }
+}
+
+/// `file:///home/a%20b` as a path; `None` for what is not on this computer.
+fn local_path(uri: &str) -> Option<String> {
+    let rest = uri.strip_prefix("file://")?;
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let mut bytes = rest.bytes();
+    let mut out = Vec::with_capacity(rest.len());
+    while let Some(byte) = bytes.next() {
+        let hex = |b: Option<u8>| (b? as char).to_digit(16);
+        match byte {
+            b'%' => out.push((hex(bytes.next())? * 16 + hex(bytes.next())?) as u8),
+            _ => out.push(byte),
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Where the bus looks for who to start when nobody has the name: the user's file goes before the system's.
+fn file_manager_service() -> io::Result<PathBuf> {
+    Ok(data_home()?.join("dbus-1/services").join(format!("{FILE_MANAGER_NAME}.service")))
+}
+
+fn reload_bus() {
+    let _ = Command::new("busctl").args(["--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReloadConfig"]).stdout(std::process::Stdio::null()).status();
+}
+
+/// While this is the default explorer, and only then, answers for the file manager. Called again after a change.
+fn serve_file_manager() {
+    static SERVING: Mutex<Option<zbus::Connection>> = Mutex::new(None);
+    let Ok(mut serving) = SERVING.lock() else { return };
+    if default_for_folders().as_deref() != Some(DESKTOP) {
+        *serving = None;
+        return;
+    }
+    // Written for the installed copy only: a build or a download may not be there tomorrow.
+    if installed() && let (Ok(file), Ok(exe)) = (file_manager_service(), std::env::current_exe()) {
+        let exe = command_link(APP).ok().filter(|link| link.exists()).unwrap_or(exe);
+        let text = format!("[D-BUS Service]\nName={FILE_MANAGER_NAME}\nExec=\"{}\" --background\n", exe.display());
+        if fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {
+            let _ = fs::create_dir_all(file.parent().unwrap_or(&file));
+            let _ = fs::write(&file, text);
+            reload_bus();
+        }
+    }
+    if serving.is_none() {
+        *serving = futures::executor::block_on(async {
+            use zbus::fdo::RequestNameFlags;
+            let connection = zbus::connection::Builder::session()?.serve_at("/org/freedesktop/FileManager1", FileManager)?.build().await?;
+            // Dolphin, if it is open and has the name, is waited for.
+            connection.request_name_with_flags(FILE_MANAGER_NAME, RequestNameFlags::ReplaceExisting.into()).await?;
+            zbus::Result::Ok(connection)
+        })
+        .ok();
+    }
+}
+
+/// Tells whoever is resident that the default explorer changed.
+fn file_manager_changed() {
+    if OWNER.load(Relaxed) {
+        serve_file_manager();
+    } else {
+        tell_running(FILE_MANAGER);
+    }
 }
 
 pub fn take_inbox() -> Vec<String> {
@@ -288,6 +395,7 @@ pub fn set_default_explorer(on: bool) -> io::Result<()> {
         }
         xdg_default(DESKTOP)?;
         sync_explorer_key();
+        file_manager_changed();
         return Ok(());
     }
     let result = match fs::read_to_string(previous_file()) {
@@ -302,6 +410,14 @@ pub fn set_default_explorer(on: bool) -> io::Result<()> {
     if plasma_keys::taken(&explorer_key_file()) {
         let _ = plasma_keys::give_back(&explorer_key(), &explorer_key_file());
     }
+    // Only the file this program wrote.
+    if let Ok(file) = file_manager_service()
+        && fs::read_to_string(&file).is_ok_and(|text| text.contains("talis-files"))
+    {
+        let _ = fs::remove_file(file);
+        reload_bus();
+    }
+    file_manager_changed();
     result
 }
 
