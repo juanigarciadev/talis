@@ -25,7 +25,8 @@ Shot and Files:
 - Ask GitHub for new versions when the installed copy starts. A download is only run if its signature is valid:
   every release file is signed with a key that only the maintainer holds (minisign, Ed25519; the public half is in
   `shared/src/update.rs`), and the SHA-256 that GitHub publishes is checked too. A compromised GitHub account or a
-  swapped file cannot make the programs install something that was not signed. If the key itself were stolen,
+  swapped file cannot make the programs install something that was not signed. The signature names the file and
+  the version too, so an old release cannot be offered as a newer one. If the key itself were stolen,
   that protection is gone: that is the risk that is left.
 - If an update cannot be installed or the new version closes as soon as it opens, the previous version comes
   back by itself, and `setup-failed.log` in the program's folder says what happened (no file names).
@@ -52,3 +53,7 @@ Talis Shot:
 
 - Installs new versions by itself when it starts.
 - Captures stay on your computer unless you share them.
+The icon in the tray (Shot, Notes and Files; off unless chosen):
+
+- For Notes, and Shot on Linux, a small copy of the program stays running to hold it and starts with the session
+  (`HKCU\...\Run`, or `~/.config/autostart`). Turning it off or uninstalling removes both.
