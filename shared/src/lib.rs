@@ -20,6 +20,7 @@ pub mod setup;
 pub mod share;
 pub mod shortcut;
 pub mod theme;
+pub mod tray;
 pub mod update;
 pub mod window;
 

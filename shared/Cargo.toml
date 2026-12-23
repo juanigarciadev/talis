@@ -20,6 +20,7 @@ image = { version = "0.25", default-features = false }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 trash = "5.4.2"
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 # For the macro that implements a COM interface (the player).
 [target.'cfg(windows)'.dependencies]
@@ -41,4 +42,4 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_PropertiesSystem",
 ] }
 # Whether Windows shows animations.
-windows-sys = { version = "0.61", features = ["Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
