@@ -201,6 +201,9 @@ impl RenderOnce for WindowBorder {
         let window_size = window.window_bounds().get_bounds().size;
         let is_window_active = window.is_window_active();
         let border_color = cx.theme().window_border;
+        // Talis: a window that is not resized and shows no border gets none of its width either: it left a pixel
+        // around the screen capture of Shot where the pointer and the clicks did not reach it.
+        let bare = !window.is_resizable() && border_color.a == 0.0;
 
         div()
             .id("window-backdrop")
@@ -258,10 +261,10 @@ impl RenderOnce for WindowBorder {
                     .rounded_bl(radii.bottom_left)
                     .rounded_br(radii.bottom_right)
                     .border_color(border_color)
-                    .when(!tiling.top, |div| div.border_t(BORDER_SIZE))
-                    .when(!tiling.bottom, |div| div.border_b(BORDER_SIZE))
-                    .when(!tiling.left, |div| div.border_l(BORDER_SIZE))
-                    .when(!tiling.right, |div| div.border_r(BORDER_SIZE))
+                    .when(!tiling.top && !bare, |div| div.border_t(BORDER_SIZE))
+                    .when(!tiling.bottom && !bare, |div| div.border_b(BORDER_SIZE))
+                    .when(!tiling.left && !bare, |div| div.border_l(BORDER_SIZE))
+                    .when(!tiling.right && !bare, |div| div.border_r(BORDER_SIZE))
                     .on_mouse_move(|_e, _, cx| {
                         cx.stop_propagation();
                     })
