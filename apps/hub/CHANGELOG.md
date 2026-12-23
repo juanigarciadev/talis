@@ -1,5 +1,12 @@
 # Talis
 
+## 0.3.1
+
+### Fixes
+
+- Security: an update is only installed if its signature names that version, so an older release cannot be passed off
+  as a new one.
+
 ## 0.3.0
 
 - Runs on Linux (in progress), installing and updating the Linux versions of the other programs.

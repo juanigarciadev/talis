@@ -85,15 +85,12 @@ fn installed(program: &Program) -> Option<String> {
 /// The installed version, from "Installed apps", if the program is really there.
 #[cfg(windows)]
 fn installed(program: &Program) -> Option<String> {
-    use std::os::windows::process::CommandExt as _;
     install_dir(program.name).ok().filter(|dir| dir.join(program.exe).is_file())?;
-    let key = format!(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{}", program.name);
-    let out = Command::new("reg.exe").args(["query", &key, "/v", "DisplayVersion"]).creation_flags(0x0800_0000).output().ok()?;
-    String::from_utf8_lossy(&out.stdout).split_whitespace().last().filter(|v| update::numbers(v).is_some()).map(str::to_owned)
+    talis_shared::install::registered_version(program.name).filter(|v| update::numbers(v).is_some())
 }
 
 fn temp() -> PathBuf {
-    std::env::temp_dir().join(format!("talis-hub-{}", std::process::id()))
+    talis_shared::fsx::private_temp().join(format!("talis-hub-{}", std::process::id()))
 }
 
 /// Downloads and installs: a new one through its own installer, so its options are chosen there.
