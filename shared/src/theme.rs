@@ -659,7 +659,8 @@ fn draw_icon(icon: Icon, size: f32, accent: u32, fade: Option<u32>) -> AnyElemen
         Icon::Badge(name, (fill, drawing)) => base
             .rounded(px(size * 0.28))
             .bg(rgb(mix(fill)))
-            .child(lucide(name, size * 0.62).flex().items_center().justify_center().size(px(size)).line_height(px(size)).text_color(rgb(mix(drawing))))
+            // With the line as tall as the square, the lowering `lucide` does leaves the drawing below the middle.
+            .child(lucide(name, size * 0.62).flex().items_center().justify_center().size(px(size)).line_height(px(size)).relative().top(px(-size * 0.062)).text_color(rgb(mix(drawing))))
             .into_any_element(),
     }
 }
