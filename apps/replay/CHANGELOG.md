@@ -1,5 +1,28 @@
 # Talis Replay
 
+## 0.2.0
+
+### Features
+
+- Talis Replay on Linux: the recorder with its tray icon, global shortcuts and on-screen card; the same clip
+  library, editor and settings as on Windows; PC, Discord and microphone as separate tracks; it starts over if the
+  capture stops. `--setup` installs it.
+- Recordings can have their own quality, resolution and frames a second, apart from the clips (Windows and Linux).
+- The installer asks whether to put an icon in the tray (off unless chosen), and it can be changed later.
+- Editor: a triangle under the line of the position, to drag it; a click on the timeline pictures goes there too.
+- Editor: "Save copy" asks for the name, with one proposed and selected; Enter saves.
+- Editor: the cut goes by tenths of a second and reaches the very end of the clip. Cutting the start
+  compresses the picture again, so that the copy begins exactly there.
+- The list of clips and the settings have a scroll bar.
+- Clips under a megabyte show their size in KB instead of "0 MB".
+- Pictures have rounded corners, and the buttons of a clip are easier to see under the mouse.
+
+### Fixes
+
+- Security: an update is only installed if its signature names that version, so an older release cannot be passed off
+  as a new one.
+- On Linux, a still picture takes far less memory and disk (variable bitrate).
+
 ## 0.1.5
 
 - Fixed: the window could close by itself when opening a clip.

@@ -5,8 +5,9 @@ Save what just happened on screen. It keeps the last seconds in memory and write
 
 **[Download](https://github.com/juanigarciadev/talis/releases/download/replay-v0.1.5/TalisReplay-Setup.exe)**
 
-Windows only for now: it records through the Windows graphics card and audio, and has not been ported to Linux. Part of
-the [Talis suite](../../README.md).
+Windows and [Linux](#linux). Part of the [Talis suite](../../README.md).
+
+<p align="center"><img alt="The library: six clips with their length and size" src="docs/library.png" width="600"></p>
 
 ## Fix the sound after the clip
 
@@ -17,6 +18,8 @@ and a video editor also finds each track. Discord gets its own track when it is 
 ## Capture
 
 - Save 30 s to 5 min, with a second shortcut for another length.
+- Recordings can use the quality of the clips or their own quality, resolution and frames a second.
+- **Icon in the tray** is chosen when installing and changed in Settings.
 - **Ctrl+Alt+R** starts and stops a longer recording, which can be paused. What is paused is left out of the video
   and the sound.
 - While recording, the icon next to the clock shows a blinking red dot, and a click on it stops the recording.
@@ -35,3 +38,17 @@ and a video editor also finds each track. Discord gets its own track when it is 
 - An optional limit for the space clips take; the oldest go to the Recycle Bin.
 
 Windows 10 version 2004 and later, with a graphics card that encodes H.264.
+
+## Linux
+
+Tried on KDE Plasma with Wayland. `./TalisReplay-linux-x86_64 --setup` installs it for your user, or take the `.deb`,
+`.rpm` or AppImage. It needs GStreamer with its VA-API and PipeWire plugins, `ffmpeg`, `wl-clipboard`, a desktop with the screen sharing
+portal (KDE Plasma is where it has been tried) and a graphics card that encodes H.264 or AV1 through VA-API
+([packages](../../CONTRIBUTING.md#on-linux)). The desktop asks once which screen to record.
+
+**Pending, and it matters**
+
+- [ ] A folder for each game, and the choice of encoding effort.
+- [ ] With AMD cards that only encode AV1 through VA-API, a 1080p video comes out 1082 lines tall. H.264 (on Fedora,
+  `mesa-va-drivers-freeworld` from RPM Fusion) should avoid it; not verified.
+- [ ] Desktops other than KDE Plasma.
