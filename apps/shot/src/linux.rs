@@ -1,11 +1,22 @@
-//! Talis Shot on Linux: the desktop freezes, the area is chosen and marked, and it is copied or saved. Nothing stays
-//! running: the shortcut (Print Screen) starts this program, and it ends with the capture.
+//! Talis Shot on Linux: the desktop freezes, the area is chosen and marked, and it is copied or saved. By default
+//! nothing stays running: the shortcut (Print Screen) starts this program, and it ends with the capture. Chosen in its
+//! settings, one copy waits in the background (`--background`) with everything ready, and the shortcut asks it.
 //!
 //! The picture of the desktop comes from the portal (`org.freedesktop.portal.Screenshot`), which is what Wayland offers
 //! to everyone. A window of the compositor's overlay layer covers each monitor with its part of the picture.
 
-use std::{cell::RefCell, io::Write as _, path::PathBuf, process::Command, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    io::{BufRead as _, BufReader, Read as _, Write as _},
+    os::unix::net::{UnixListener, UnixStream},
+    path::PathBuf,
+    process::Command,
+    rc::Rc,
+    sync::{Arc, atomic::{AtomicBool, Ordering::Relaxed}},
+    time::Duration,
+};
 
+use futures::{StreamExt as _, channel::mpsc::unbounded};
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, Focusable, Hsla, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
     PlatformDisplay, QuitMode, Render, RenderImage, ScrollDelta, ScrollEvent, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, fill, img,
@@ -26,7 +37,9 @@ use crate::{
 };
 
 /// What the bar is made of, in pixels: its width is fixed so that it can be placed exactly.
-const BAR_WIDTH: i32 = 760;
+const BAR_WIDTH: i32 = 782;
+/// The menu under the arrow beside Save.
+const MENU_WIDTH: i32 = 230;
 const BAR_HEIGHT: i32 = 44;
 /// The row of options under the bar, and the space between them.
 const OPTIONS_HEIGHT: i32 = 38;
@@ -37,6 +50,7 @@ const REACH: i32 = 8;
 const CROSS: f32 = 1.0;
 
 pub fn main() {
+    talis_shared::gpu::lean_vulkan();
     let done = |result: std::io::Result<()>| {
         if let Err(e) = &result {
             eprintln!("Failed: {e}");
@@ -47,73 +61,218 @@ pub fn main() {
         Some("--setup") => return talis_shared::setup::run(install::product()),
         // The same options as the installer, as switches that apply at once.
         Some("--settings") => return talis_shared::setup::manage(install::product()),
-        Some("--install") => done(install::install(true)),
+        Some("--install") => done(install::install(true, false)),
         Some("--update") => done(install::update()),
         Some("--uninstall") => done(install::uninstall()),
+        Some("--background") => return background(),
+        Some("--tray") => {
+            return talis_shared::tray::run(talis_shared::tray::Tray {
+                name: "Talis Shot",
+                open: &["--capture"],
+                items: vec![(tr("Settings", "Ajustes"), &["--settings"])],
+            });
+        }
         // `--capture` or nothing: the same.
         _ => {}
+    }
+    // The one that waits in the background does it sooner.
+    if tell("capture") {
+        return;
     }
     let Some(desktop) = grab() else {
         eprintln!("Talis Shot: the desktop gave no picture of the screen.");
         std::process::exit(1);
     };
-    gpui_platform::application().with_assets(gpui_kit_assets::Assets).with_quit_mode(QuitMode::Explicit).run(move |cx: &mut App| {
-        theme::load_fonts(cx);
-        gpui_component::init(cx);
-        // The windows are as big as the monitor: no outline around them.
-        gpui_component::Theme::update(cx, |theme| {
-            theme.window_border = gpui::transparent_black();
-            theme.window_radius = px(0.0);
-        });
-        let displays = cx.displays();
-        if displays.is_empty() {
-            cx.quit();
-            return;
+    application().run(move |cx: &mut App| {
+        prepare(cx);
+        show(cx, desktop);
+    });
+}
+
+fn application() -> gpui::Application {
+    gpui_platform::application().with_assets(gpui_kit_assets::Assets).with_quit_mode(QuitMode::Explicit)
+}
+
+/// What is loaded once, whatever the number of captures.
+fn prepare(cx: &mut App) {
+    theme::load_fonts(cx);
+    gpui_component::init(cx);
+    // The windows are as big as the monitor: no outline around them.
+    gpui_component::Theme::update(cx, |theme| {
+        theme.window_border = gpui::transparent_black();
+        theme.window_radius = px(0.0);
+    });
+}
+
+/// Set in the copy that stays: a capture that ends only closes its windows.
+static RESIDENT: AtomicBool = AtomicBool::new(false);
+/// A capture is under way with no window of it on screen: the desktop is being read, or "Save as" is asking.
+static AWAY: AtomicBool = AtomicBool::new(false);
+
+/// The capture is over.
+fn done(cx: &mut App) {
+    if !RESIDENT.load(Relaxed) {
+        return cx.quit();
+    }
+    AWAY.store(false, Relaxed);
+    // Later: one of these windows may be the one asking.
+    cx.defer(|cx| {
+        for window in cx.windows() {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
         }
-        // The desktop is one picture with every monitor in it: each window takes its part.
-        let bounds = upright(displays.iter().map(|d| d.bounds()).collect(), (desktop.width(), desktop.height()));
-        let left = bounds.iter().map(|b| f32::from(b.origin.x)).fold(f32::MAX, f32::min);
-        let top = bounds.iter().map(|b| f32::from(b.origin.y)).fold(f32::MAX, f32::min);
-        let right = bounds.iter().map(|b| f32::from(b.origin.x + b.size.width)).fold(f32::MIN, f32::max);
-        let scale = desktop.width() as f32 / (right - left).max(1.0);
-        if std::env::var_os("TALIS_DEBUG").is_some() {
-            eprintln!("desktop {}x{} bounds {bounds:?} scale {scale}", desktop.width(), desktop.height());
-        }
-        let all: Rc<RefCell<Vec<(usize, AnyWindowHandle)>>> = Rc::default();
-        // In units of the monitors, with the top left corner of the desktop at 0, 0.
-        let monitors: Vec<Rect> = bounds
-            .iter()
-            .map(|b| Rect::sized((f32::from(b.origin.x) - left) as i32, (f32::from(b.origin.y) - top) as i32, f32::from(b.size.width) as i32, f32::from(b.size.height) as i32))
-            .collect();
-        let screen = monitors.iter().skip(1).fold(monitors[0], |all, m| all.union(*m));
-        let board = Rc::new(RefCell::new(Board {
-            desktop: Arc::new(desktop.clone()),
-            scale,
-            screen,
-            monitors: monitors.clone(),
-            all: all.clone(),
-            area: None,
-            drag: Drag::None,
-            marks: Vec::new(),
-            undone: Vec::new(),
-            drawing: None,
-            tool: None,
-            color: COLORS[0],
-            custom: None,
-            width: 3,
-            filled: [false, false, true],
-            ink: None,
-            mouse: None,
-            exact: (0.0, 0.0),
-        }));
-        for (index, display) in displays.iter().enumerate() {
-            let b = bounds[index];
-            let (x, y) = (((f32::from(b.origin.x) - left) * scale) as u32, ((f32::from(b.origin.y) - top) * scale) as u32);
-            let (w, h) = (((f32::from(b.size.width)) * scale) as u32, ((f32::from(b.size.height)) * scale) as u32);
-            let part = imageops::crop_imm(&desktop, x.min(desktop.width() - 1), y.min(desktop.height() - 1), w.max(1), h.max(1)).to_image();
-            open_window(cx, display.clone(), b, index, part, model::point(monitors[index].left, monitors[index].top), board.clone(), all.clone());
+        // The pictures of the desktop are big: once the windows let go of them, the memory goes back to the system.
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            talis_shared::memory::trim();
+        })
+        .detach();
+    });
+}
+
+fn socket() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("talis-shot.sock"))
+}
+
+/// Asks the copy in the background for something (`capture`, `quit`). `false` if none answers.
+pub fn tell(what: &str) -> bool {
+    let Some(Ok(mut stream)) = socket().map(UnixStream::connect) else { return false };
+    let mut answer = [0u8; 2];
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+    writeln!(stream, "{what}").is_ok() && stream.read_exact(&mut answer).is_ok()
+}
+
+/// Waits without windows for the captures it is asked for, with the program already loaded.
+fn background() {
+    let Some(path) = socket() else { return };
+    // One is enough.
+    if UnixStream::connect(&path).is_ok() {
+        return;
+    }
+    let _ = std::fs::remove_file(&path);
+    let Ok(listener) = UnixListener::bind(&path) else { return };
+    let (send, mut asked) = unbounded::<(String, UnixStream)>();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut line = String::new();
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+            if BufReader::new(&stream).read_line(&mut line).is_ok() {
+                let _ = send.unbounded_send((line.trim().to_owned(), stream));
+            }
         }
     });
+    give_big_blocks_back();
+    RESIDENT.store(true, Relaxed);
+    application().run(move |cx: &mut App| {
+        prepare(cx);
+        cx.spawn(async move |cx| {
+            // Answered from here, so that no answer means this part is stuck and the shortcut captures by itself.
+            while let Some((what, mut stream)) = asked.next().await {
+                let _ = stream.write_all(b"ok");
+                match what.as_str() {
+                    "quit" => {
+                        if let Some(path) = socket() {
+                            let _ = std::fs::remove_file(path);
+                        }
+                        cx.update(|cx| cx.quit());
+                    }
+                    "capture" => cx.update(capture_now),
+                    _ => {}
+                }
+            }
+        })
+        .detach();
+    });
+}
+
+/// Each capture handles pictures of many megabytes. By default the allocator ends up keeping them after they are
+/// freed; told where "big" starts, it gives each one back to the system at once, which in the copy that stays is the
+/// difference between some 250 MB and 110.
+fn give_big_blocks_back() {
+    #[cfg(target_env = "gnu")]
+    // Only settings of the allocator.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+    }
+}
+
+/// A capture in the copy that stays; asked again while one is open, nothing.
+fn capture_now(cx: &mut App) {
+    if !cx.windows().is_empty() || AWAY.swap(true, Relaxed) {
+        return;
+    }
+    let desktop = cx.background_executor().spawn(async { grab() });
+    cx.spawn(async move |cx| {
+        let desktop = desktop.await;
+        cx.update(|cx| {
+            AWAY.store(false, Relaxed);
+            match desktop {
+                Some(desktop) => show(cx, desktop),
+                None => eprintln!("Talis Shot: the desktop gave no picture of the screen."),
+            }
+        });
+    })
+    .detach();
+}
+
+/// Covers every monitor with its part of the desktop, ready to choose.
+fn show(cx: &mut App, desktop: RgbaImage) {
+    // Looked for again each time: Talis Files may have been installed since.
+    *DIALOG.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    let displays = cx.displays();
+    if displays.is_empty() {
+        return done(cx);
+    }
+    // The desktop is one picture with every monitor in it: each window takes its part.
+    let bounds = upright(displays.iter().map(|d| d.bounds()).collect(), (desktop.width(), desktop.height()));
+    let left = bounds.iter().map(|b| f32::from(b.origin.x)).fold(f32::MAX, f32::min);
+    let top = bounds.iter().map(|b| f32::from(b.origin.y)).fold(f32::MAX, f32::min);
+    let right = bounds.iter().map(|b| f32::from(b.origin.x + b.size.width)).fold(f32::MIN, f32::max);
+    let scale = desktop.width() as f32 / (right - left).max(1.0);
+    if std::env::var_os("TALIS_DEBUG").is_some() {
+        eprintln!("desktop {}x{} bounds {bounds:?} scale {scale}", desktop.width(), desktop.height());
+    }
+    let all: Rc<RefCell<Vec<(usize, AnyWindowHandle)>>> = Rc::default();
+    // In units of the monitors, with the top left corner of the desktop at 0, 0.
+    let monitors: Vec<Rect> = bounds
+        .iter()
+        .map(|b| Rect::sized((f32::from(b.origin.x) - left) as i32, (f32::from(b.origin.y) - top) as i32, f32::from(b.size.width) as i32, f32::from(b.size.height) as i32))
+        .collect();
+    let screen = monitors.iter().skip(1).fold(monitors[0], |all, m| all.union(*m));
+    let board = Rc::new(RefCell::new(Board {
+        desktop: Arc::new(desktop.clone()),
+        scale,
+        screen,
+        monitors: monitors.clone(),
+        all: all.clone(),
+        area: None,
+        drag: Drag::None,
+        marks: Vec::new(),
+        undone: Vec::new(),
+        drawing: None,
+        tool: None,
+        color: COLORS[0],
+        custom: None,
+        width: 3,
+        filled: [false, false, true],
+        ink: None,
+        mouse: None,
+        exact: (0.0, 0.0),
+        save_menu: false,
+        reopen: None,
+    }));
+    // Opens a window on each monitor; again if saving somewhere else is cancelled.
+    let reopen: Reopen = Rc::new(move |cx: &mut App, board: Rc<RefCell<Board>>| {
+    for (index, display) in displays.iter().enumerate() {
+        let b = bounds[index];
+        let (x, y) = (((f32::from(b.origin.x) - left) * scale) as u32, ((f32::from(b.origin.y) - top) * scale) as u32);
+        let (w, h) = (((f32::from(b.size.width)) * scale) as u32, ((f32::from(b.size.height)) * scale) as u32);
+        let part = imageops::crop_imm(&desktop, x.min(desktop.width() - 1), y.min(desktop.height() - 1), w.max(1), h.max(1)).to_image();
+        open_window(cx, display.clone(), b, index, part, model::point(monitors[index].left, monitors[index].top), board.clone(), all.clone());
+    }
+    });
+    board.borrow_mut().reopen = Some(reopen.clone());
+    reopen(cx, board);
 }
 
 /// Wayland gives the size of a monitor as it comes out of the panel: a turned one (portrait) is told as landscape. The
@@ -148,13 +307,16 @@ fn upright(told: Vec<Bounds<gpui::Pixels>>, desktop: (u32, u32)) -> Vec<Bounds<g
 
 /// The picture of the whole desktop, from the portal or, failing that, from KDE's own tool.
 fn grab() -> Option<RgbaImage> {
-    let path = from_portal().or_else(from_spectacle)?;
-    let picture = image::open(&path).ok()?.to_rgba8();
-    // What the desktop saved for us is not kept.
-    if path.starts_with(std::env::temp_dir()) || std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|dir| path.starts_with(dir)) {
-        let _ = std::fs::remove_file(&path);
+    match from_kwin() {
+        Ok(picture) => return Some(picture),
+        Err(e) if std::env::var_os("TALIS_DEBUG").is_some() => eprintln!("KWin: {e}"),
+        Err(_) => {}
     }
-    Some(picture)
+    let path = from_portal().or_else(from_spectacle)?;
+    let picture = image::open(&path).map(|p| p.to_rgba8());
+    // The whole screen, saved only for us: not kept, wherever the desktop put it (KDE's goes to the pictures folder).
+    let _ = std::fs::remove_file(&path);
+    picture.ok()
 }
 
 fn from_portal() -> Option<PathBuf> {
@@ -163,6 +325,51 @@ fn from_portal() -> Option<PathBuf> {
         let answer = Screenshot::request().interactive(false).modal(false).send().await.ok()?.response().ok()?;
         file_path(answer.uri().as_str())
     })
+}
+
+/// The desktop straight from KWin, as pixels in memory: several times faster than the portal, which writes a PNG
+/// for it to be read back. KWin only answers the installed program, whose menu entry asks for this interface.
+fn from_kwin() -> Result<RgbaImage, Box<dyn std::error::Error>> {
+    use std::collections::HashMap;
+    use zbus::zvariant::{Fd, OwnedValue, Value};
+    let bus = zbus::blocking::Connection::session()?;
+    let (mut read, write) = std::io::pipe()?;
+    let options: HashMap<&str, Value> = HashMap::from([("native-resolution", Value::from(true))]);
+    let answer = bus.call_method(Some("org.kde.KWin"), "/org/kde/KWin/ScreenShot2", Some("org.kde.KWin.ScreenShot2"), "CaptureWorkspace", &(options, Fd::from(&write)))?;
+    // Ours is closed, so that the reading ends when KWin ends writing.
+    drop(write);
+    let answer = answer.body();
+    let told: HashMap<String, OwnedValue> = answer.deserialize()?;
+    let number = |name: &str| -> Result<u32, Box<dyn std::error::Error>> { Ok(u32::try_from(told.get(name).ok_or("KWin did not say the size")?)?) };
+    let (width, height, stride, format) = (number("width")?, number("height")?, number("stride")?, number("format")?);
+    let mut bytes = Vec::with_capacity(stride as usize * height as usize);
+    read.read_to_end(&mut bytes)?;
+    from_qimage(&bytes, width, height, stride, format).ok_or_else(|| format!("a picture that is not understood (format {format})").into())
+}
+
+/// The pixels of a Qt picture of 32 bits as RGBA. `format` is its `QImage::Format`: 4 to 6 keep blue first, 16 to 18 red.
+fn from_qimage(bytes: &[u8], width: u32, height: u32, stride: u32, format: u32) -> Option<RgbaImage> {
+    let blue_first = match format {
+        4..=6 => true,
+        16..=18 => false,
+        _ => return None,
+    };
+    let row = width as usize * 4;
+    if row == 0 || (stride as usize) < row || bytes.len() < stride as usize * height as usize {
+        return None;
+    }
+    let mut pixels = Vec::with_capacity(row * height as usize);
+    for line in bytes.chunks_exact(stride as usize).take(height as usize) {
+        pixels.extend_from_slice(&line[..row]);
+    }
+    for pixel in pixels.chunks_exact_mut(4) {
+        if blue_first {
+            pixel.swap(0, 2);
+        }
+        // Nothing on a screen is see-through.
+        pixel[3] = 255;
+    }
+    RgbaImage::from_raw(width, height, pixels)
 }
 
 /// `file:///tmp/Screenshot%20x.png` as a path.
@@ -187,10 +394,12 @@ fn file_path(uri: &str) -> Option<PathBuf> {
 }
 
 fn from_spectacle() -> Option<PathBuf> {
-    let file = std::env::temp_dir().join(format!("talis-shot-{}.png", std::process::id()));
+    let file = talis_shared::fsx::private_temp().join(format!("talis-shot-{}.png", std::process::id()));
     let done = Command::new("spectacle").args(["-b", "-n", "-f", "-o"]).arg(&file).status().ok()?;
     (done.success() && file.is_file()).then_some(file)
 }
+
+type Reopen = Rc<dyn Fn(&mut App, Rc<RefCell<Board>>)>;
 
 fn open_window(cx: &mut App, display: Rc<dyn PlatformDisplay>, b: Bounds<gpui::Pixels>, index: usize, part: RgbaImage, offset: Point, board: Rc<RefCell<Board>>, all: Rc<RefCell<Vec<(usize, AnyWindowHandle)>>>) {
     let options = WindowOptions {
@@ -265,6 +474,9 @@ struct Board {
     /// Where the mouse is, and the same without rounding, to center what follows it.
     mouse: Option<Point>,
     exact: (f32, f32),
+    /// The menu beside Save is open.
+    save_menu: bool,
+    reopen: Option<Reopen>,
 }
 
 impl Board {
@@ -428,22 +640,34 @@ impl Board {
         served
     }
 
+    /// Into the folder of pictures, without asking. Nothing is written over.
     fn save(&mut self) -> bool {
         let Some(bytes) = self.png() else { return false };
-        let folder = std::env::var_os("HOME").map_or_else(std::env::temp_dir, |home| PathBuf::from(home).join("Pictures"));
+        let folder = pictures();
         let _ = std::fs::create_dir_all(&folder);
-        let name = format!("Talis Shot {}.png", chrono_like_now());
-        std::fs::write(folder.join(name), bytes).is_ok()
+        let name = file_name();
+        let free = (1..100).map(|n| folder.join(if n == 1 { format!("{name}.png") } else { format!("{name} ({n}).png") }));
+        for path in free {
+            match std::fs::File::create_new(&path) {
+                Ok(mut file) => return file.write_all(&bytes).is_ok(),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(_) => return false,
+            }
+        }
+        false
     }
 
     /// Ends. If the clipboard is GPUI's own it must be kept a while: whoever pastes asks this program for it.
     fn finish(&mut self, served: bool, cx: &mut App) {
         if served {
-            cx.quit();
-            return;
+            return done(cx);
         }
         for (_, handle) in self.all.borrow().iter() {
             let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
+        // The one that stays keeps serving it anyway.
+        if RESIDENT.load(Relaxed) {
+            return;
         }
         cx.spawn(async move |cx| {
             cx.background_executor().timer(std::time::Duration::from_secs(120)).await;
@@ -460,15 +684,17 @@ impl Board {
         self.finish(served, cx);
     }
 
-    fn key(&mut self, event: &KeyDownEvent, cx: &mut App) {
+    fn key(&mut self, event: &KeyDownEvent, board: &Rc<RefCell<Board>>, cx: &mut App) {
         let (key, m) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
         match key {
-            "escape" => cx.quit(),
+            "escape" if self.save_menu => self.save_menu = false,
+            "escape" => done(cx),
             "enter" => self.copy_and_close(cx),
             "c" if m.control => self.copy_and_close(cx),
+            "s" if m.control && m.shift => save_as(board.clone(), cx),
             "s" if m.control => {
                 if self.save() {
-                    cx.quit();
+                    done(cx);
                 }
             }
             "z" if m.control && m.shift => self.redo(),
@@ -567,21 +793,86 @@ impl Shot {
     }
 }
 
-/// `2026-12-21 15-04-05`, without a library for dates: the clock of the system, in UTC.
-fn chrono_like_now() -> String {
-    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as i64;
-    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
-    // Days since 1970 to a date (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02} {:02}-{:02}-{:02}", rest / 3600, rest % 3600 / 60, rest % 60)
+static DIALOG: std::sync::Mutex<Option<Option<PathBuf>>> = std::sync::Mutex::new(None);
+
+/// The Talis Files that draws "Save as", if the installed one is new enough to know how.
+fn files_dialog() -> Option<PathBuf> {
+    let mut found = DIALOG.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    found
+        .get_or_insert_with(|| {
+            let dir = talis_shared::install::install_dir("Talis Files").ok()?;
+            let version = talis_shared::install::installed_version(&dir)?;
+            (talis_shared::update::numbers(&version)? >= [0, 4, 2]).then(|| dir.join("talis-files")).filter(|exe| exe.is_file())
+        })
+        .clone()
+}
+
+/// Asks where with the dialog of Talis Files. The capture covers the whole screen, so it gets out of the way
+/// meanwhile; cancelled, or if it cannot be written, it comes back as it was.
+fn save_as(board: Rc<RefCell<Board>>, cx: &mut App) {
+    // Later: whoever asked is one of the windows being closed, and holds the board.
+    cx.defer(move |cx| {
+        let (Some(exe), Some(bytes)) = (files_dialog(), board.borrow().png()) else { return };
+        board.borrow_mut().save_menu = false;
+        let all = board.borrow().all.clone();
+        for (_, handle) in all.borrow_mut().drain(..) {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
+        AWAY.store(true, Relaxed);
+        let suggested = pictures().join(format!("{}.png", file_name()));
+        let asked = cx.background_executor().spawn(async move {
+            let out = Command::new(exe).arg("--save-as").arg(suggested).output().ok()?;
+            let path = String::from_utf8(out.stdout).ok()?.lines().last().map(PathBuf::from)?;
+            (out.status.success() && std::fs::write(&path, encoded(bytes, &path)?).is_ok()).then_some(())
+        });
+        cx.spawn(async move |cx| {
+            let saved = asked.await.is_some();
+            cx.update(|cx| match saved {
+                true => done(cx),
+                false => {
+                    AWAY.store(false, Relaxed);
+                    let reopen = board.borrow().reopen.clone();
+                    if let Some(reopen) = reopen {
+                        reopen(cx, board);
+                    }
+                }
+            });
+        })
+        .detach();
+    });
+}
+
+/// The PNG of the capture in the format the name asks for: PNG, unless it ends in JPG, WebP or BMP.
+fn encoded(png: Vec<u8>, path: &std::path::Path) -> Option<Vec<u8>> {
+    let format = match image::ImageFormat::from_path(path) {
+        Ok(format @ (image::ImageFormat::Jpeg | image::ImageFormat::WebP | image::ImageFormat::Bmp)) => format,
+        _ => return Some(png),
+    };
+    // Nothing of a capture is see-through, and JPG could not say so.
+    let picture = image::DynamicImage::ImageRgb8(image::load_from_memory(&png).ok()?.to_rgb8());
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut bytes, format).ok()?;
+    Some(bytes.into_inner())
+}
+
+/// The folder of pictures of this user, whatever it is called in their language.
+fn pictures() -> PathBuf {
+    let asked = Command::new("xdg-user-dir").arg("PICTURES").output().ok();
+    let named = asked.and_then(|out| String::from_utf8(out.stdout).ok()).map(|text| PathBuf::from(text.trim_end()));
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    // Without one set, it answers the home folder.
+    named.filter(|dir| dir.is_absolute() && Some(dir) != home.as_ref()).unwrap_or_else(|| home.map_or_else(std::env::temp_dir, |home| home.join("Pictures")))
+}
+
+/// `Talis Shot 2026-12-21 15-04-05`, by the clock of this computer's time zone.
+fn file_name() -> String {
+    let mut now: libc::tm = unsafe { std::mem::zeroed() };
+    // Both only write what they are given.
+    unsafe {
+        let seconds = libc::time(std::ptr::null_mut());
+        libc::localtime_r(&seconds, &mut now);
+    }
+    format!("Talis Shot {:04}-{:02}-{:02} {:02}-{:02}-{:02}", now.tm_year + 1900, now.tm_mon + 1, now.tm_mday, now.tm_hour, now.tm_min, now.tm_sec)
 }
 
 impl Focusable for Shot {
@@ -768,7 +1059,10 @@ impl Render for Shot {
                 window.focus(&this.focus, cx);
                 this.picker.update(cx, |picker, cx| picker.close(cx));
                 let off = this.offset;
-                this.act(cx, |board, _| board.press(event, off));
+                this.act(cx, |board, _| {
+                    board.save_menu = false;
+                    board.press(event, off);
+                });
             }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 let busy = {
@@ -782,7 +1076,10 @@ impl Render for Shot {
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.act(cx, |board, _| board.release())))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| this.act(cx, |board, _| board.wheel(event))))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.act(cx, |board, cx| board.key(event, cx))));
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                let shared = this.board.clone();
+                this.act(cx, |board, cx| board.key(event, &shared, cx));
+            }));
 
         // The bar shows once there is an area, and not while it is being chosen.
         if let (Some(a), false) = (area, matches!(b.drag, Drag::Choosing(_))) {
@@ -849,16 +1146,36 @@ impl Render for Shot {
                     this.picker.update(cx, |picker, cx| picker.toggle(color, true, window, cx));
                 }));
             let separator = || div().flex_none().w(px(1.0)).h(px(22.0)).bg(rgb(p.line));
+            let save = button("save", Lucide::Save, false).on_click(cx.listener(|this, _, _, cx| {
+                if this.board.borrow_mut().save() {
+                    done(cx);
+                }
+            }));
+            // With a Talis Files that has the dialog, one button with two halves: save, and the arrow with the
+            // other way of saving. Lit as a whole while its menu is open.
+            let save_button = match files_dialog() {
+                None => save,
+                Some(_) => div()
+                    .id("save-split")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(32.0))
+                    .rounded(px(8.0))
+                    .when(b.save_menu, |d| d.bg(rgb(p.selected)))
+                    // Each half rounds its own outer corners: what holds them does not clip its hover to its curve.
+                    .child(save.rounded_r(px(0.0)))
+                    .child(div().flex_none().w(px(1.0)).h(px(20.0)).bg(rgb(p.line)))
+                    .child(button("save-more", Lucide::ChevronDown, false).w(px(18.0)).rounded_l(px(0.0)).on_click(cx.listener(|this, _, _, cx| {
+                        this.act(cx, |board, _| board.save_menu = !board.save_menu)
+                    }))),
+            };
             let actions = [
                 button("undo", Lucide::Undo2, false).on_click(cx.listener(|this, _, _, cx| this.act(cx, |board, _| board.undo()))),
                 button("redo", Lucide::Redo2, false).on_click(cx.listener(|this, _, _, cx| this.act(cx, |board, _| board.redo()))),
                 button("copy", Lucide::Copy, false).on_click(cx.listener(|this, _, _, cx| this.act(cx, |board, cx| board.copy_and_close(cx)))),
-                button("save", Lucide::Save, false).on_click(cx.listener(|this, _, _, cx| {
-                    if this.board.borrow_mut().save() {
-                        cx.quit();
-                    }
-                })),
-                button("close", Lucide::X, false).on_click(cx.listener(|_, _, _, cx| cx.quit())),
+                save_button,
+                button("close", Lucide::X, false).on_click(cx.listener(|_, _, _, cx| done(cx))),
             ];
             root = root.child(
                 div()
@@ -972,6 +1289,42 @@ impl Render for Shot {
                 );
                 root = root.child(row);
             }
+            if b.save_menu {
+                let item = div()
+                    .id("save-as")
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .h(px(30.0))
+                    .px(px(10.0))
+                    .rounded(px(7.0))
+                    .text_size(px(12.0))
+                    .text_color(rgb(p.text))
+                    .hover(move |s| s.bg(rgb(p.selected)))
+                    .cursor_pointer()
+                    .child(tr("Save as…", "Guardar como…"))
+                    .child(div().text_color(rgb(p.dim)).child("Ctrl+Shift+S"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let shared = this.board.clone();
+                        save_as(shared, cx);
+                    }));
+                root = root.child(
+                    div()
+                        .absolute()
+                        .left(px((at.x + BAR_WIDTH - MENU_WIDTH - off.x) as f32))
+                        .top(px((row_top - off.y) as f32))
+                        .w(px(MENU_WIDTH as f32))
+                        .p(px(4.0))
+                        .rounded(px(10.0))
+                        .bg(rgb(p.chrome))
+                        .border_1()
+                        .border_color(rgb(p.line))
+                        .shadow_lg()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(item),
+                );
+            }
             // The mouse with a tool in hand: the tip of the stroke as big as it will be, and the tool beside it.
             if let (Some(pick), Some(m)) = (tool, b.mouse) {
                 let over_bar = (m.x >= at.x && m.x <= at.x + BAR_WIDTH && m.y >= at.y && m.y <= at.y + BAR_HEIGHT) || (m.y >= row_top && m.y <= row_top + OPTIONS_HEIGHT && m.x >= at.x && m.x <= at.x + BAR_WIDTH);
@@ -1046,9 +1399,30 @@ mod tests {
     }
 
     #[test]
+    fn a_capture_is_written_in_the_format_of_its_name() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let png = png.into_inner();
+        let in_format = |name| image::guess_format(&super::encoded(png.clone(), std::path::Path::new(name)).unwrap()).unwrap();
+        use image::ImageFormat::{Bmp, Jpeg, Png, WebP};
+        assert_eq!(["a.png", "a.JPG", "a.jpeg", "a.webp", "a.bmp", "a"].map(in_format), [Png, Jpeg, Jpeg, WebP, Bmp, Png]);
+    }
+
+    #[test]
+    fn reads_the_pixels_kwin_gives() {
+        // Two pixels per row, with four bytes of padding after them.
+        let bytes = [1, 2, 3, 0, 4, 5, 6, 9, 0, 0, 0, 0];
+        let blue_first = super::from_qimage(&bytes, 2, 1, 12, 6).unwrap();
+        assert_eq!(blue_first.into_raw(), [3, 2, 1, 255, 6, 5, 4, 255]);
+        assert_eq!(super::from_qimage(&bytes, 2, 1, 12, 17).unwrap().into_raw(), [1, 2, 3, 255, 4, 5, 6, 255]);
+        // Cut short, or of a kind not expected.
+        assert!(super::from_qimage(&bytes, 2, 2, 12, 6).is_none() && super::from_qimage(&bytes, 2, 1, 12, 3).is_none());
+    }
+
+    #[test]
     fn the_date_of_a_file_name() {
-        let now = super::chrono_like_now();
-        assert_eq!(now.len(), 19);
-        assert!(now.starts_with("20"));
+        let name = super::file_name();
+        assert_eq!(name.len(), "Talis Shot ".len() + 19);
+        assert!(name.starts_with("Talis Shot 20"));
     }
 }
