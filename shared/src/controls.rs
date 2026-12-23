@@ -212,6 +212,45 @@ pub fn select_looks(
     cx: &mut App,
     pick: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> Div {
+    let label = options.get(picked).cloned().unwrap_or_default();
+    let checked = (0..options.len()).map(|i| i == picked).collect();
+    open_list(id, options, look, label, checked, picked, false, width, p, window, cx, pick)
+}
+
+/// A `select` where several options can be on at once: picking one turns it over and the list stays open. `label` is
+/// what the closed control says, and `pick` gets the place of the option.
+#[allow(clippy::too_many_arguments)]
+pub fn select_many(
+    id: &'static str,
+    options: Vec<SharedString>,
+    checked: Vec<bool>,
+    label: SharedString,
+    width: f32,
+    p: &Palette,
+    window: &mut Window,
+    cx: &mut App,
+    pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    let at = checked.iter().position(|on| *on).unwrap_or(0);
+    open_list(id, options, |_, d, _| d, label, checked, at, true, width, p, window, cx, pick)
+}
+
+/// The control and its list, for one option or several.
+#[allow(clippy::too_many_arguments)]
+fn open_list(
+    id: &'static str,
+    options: Vec<SharedString>,
+    look: impl Fn(usize, Div, bool) -> Div + 'static,
+    label: SharedString,
+    checked: Vec<bool>,
+    picked: usize,
+    stays: bool,
+    width: f32,
+    p: &Palette,
+    window: &mut Window,
+    cx: &mut App,
+    pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Div {
     let state = window.use_keyed_state(ElementId::from(SharedString::from(format!("{id}-drop"))), cx, |_, cx| Drop {
         open: false,
         // Long ago: nothing is on its way out.
@@ -230,7 +269,6 @@ pub fn select_looks(
     let hover = p.hover;
     let count = options.len();
     let pick = Rc::new(pick);
-    let label = options.get(picked).cloned().unwrap_or_default();
 
     let face = div()
         .id(id)
@@ -292,7 +330,7 @@ pub fn select_looks(
                     }
                     ("enter" | "space" | "escape", true) => {
                         state.update(cx, |drop, cx| {
-                            drop.set(false, drop.cursor);
+                            drop.set(stays && key != "escape", drop.cursor);
                             cx.notify();
                         });
                         if key != "escape" {
@@ -327,11 +365,15 @@ pub fn select_looks(
                 .when(i == cursor, |d| d.bg(rgb(hover)))
                 .hover(move |s| s.bg(rgb(hover)))
                 .cursor_pointer()
-                .child(div().flex_none().w(px(14.0)).when(i == picked, |d| d.child(lucide(Lucide::Check, 14.0))))
+                .child(div().flex_none().w(px(14.0)).when(checked[i], |d| d.child(lucide(Lucide::Check, 14.0))))
                 .child(look(i, div().min_w_0().truncate(), true).child(option))
                 .on_click(move |_, window, cx| {
                     state.update(cx, |drop, cx| {
-                        drop.set(false, i);
+                        // Where several can be on, the list stays for the next one.
+                        match stays {
+                            true => drop.cursor = i,
+                            false => drop.set(false, i),
+                        }
                         cx.notify();
                     });
                     pick(i, window, cx);
