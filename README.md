@@ -11,31 +11,37 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/juanigarciadev/talis/releases?q=files-v"><img alt="Latest Talis Files" src="https://img.shields.io/github/v/release/juanigarciadev/talis?filter=files-v*&label=Talis%20Files&labelColor=232326&color=0a64c8"></a>
-  <a href="https://github.com/juanigarciadev/talis/releases?q=shot-v"><img alt="Latest Talis Shot" src="https://img.shields.io/github/v/release/juanigarciadev/talis?filter=shot-v*&label=Talis%20Shot&labelColor=232326&color=0a64c8"></a>
-  <a href="https://github.com/juanigarciadev/talis/releases?q=replay-v"><img alt="Latest Talis Replay" src="https://img.shields.io/github/v/release/juanigarciadev/talis?filter=replay-v*&label=Talis%20Replay&labelColor=232326&color=0a64c8"></a>
   <img alt="Windows 10 and later" src="https://img.shields.io/badge/Windows-10_and_later-3d3d44?labelColor=232326">
-  <a href="#linux-in-progress"><img alt="Linux, in progress" src="https://img.shields.io/badge/Linux-in_progress-3d3d44?labelColor=232326"></a>
+  <a href="#linux"><img alt="Linux, KDE Plasma" src="https://img.shields.io/badge/Linux-KDE_Plasma-3d3d44?labelColor=232326"></a>
   <img alt="Written in Rust" src="https://img.shields.io/badge/Rust-GPUI-3d3d44?labelColor=232326">
-  <a href="https://www.virustotal.com"><img alt="Every release is scanned on VirusTotal" src="https://img.shields.io/badge/VirusTotal-every_release_scanned-3d3d44?labelColor=232326"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-3d3d44?labelColor=232326"></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.0/Talis.exe"><img alt="Download Talis, the portable hub" src="https://img.shields.io/badge/Download_Talis-0A64C8?style=for-the-badge&logo=windows11&logoColor=white"></a>
-  <a href="https://github.com/juanigarciadev/talis/releases/download/files-v0.4.1/TalisFiles-Setup.exe"><img alt="Download Talis Files" src="https://img.shields.io/badge/Talis_Files-232326?style=for-the-badge"></a>
-  <a href="https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/TalisShot-Setup.exe"><img alt="Download Talis Shot" src="https://img.shields.io/badge/Talis_Shot-232326?style=for-the-badge"></a>
-  <a href="https://github.com/juanigarciadev/talis/releases/download/replay-v0.1.5/TalisReplay-Setup.exe"><img alt="Download Talis Replay" src="https://img.shields.io/badge/Talis_Replay-232326?style=for-the-badge"></a>
 </p>
 
-> [!IMPORTANT]
-> **Get Talis only from this repository's [Releases](https://github.com/juanigarciadev/talis/releases).** An installer
-> offered anywhere else is not from this project. Every release file is signed, and the programs only install an
-> update whose signature checks out: see [Checking your installer](#checking-your-installer).
+<p align="center">
+  <a href="#programs">Programs</a> |
+  <a href="#installing">Installing</a> |
+  <a href="#linux">Linux</a> |
+  <a href="#building-from-source">Building</a> |
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
-> [!NOTE]
-> The installers are not signed with a code-signing certificate yet, so Windows or your antivirus may warn you the
-> first time (**More info, then Run anyway**). Each release links to its VirusTotal scan.
+## Programs
+
+| Program | What it is | Windows | Linux | Get it |
+|---|---|:-:|:-:|:-:|
+| **[Talis Files](apps/files/README.md)** | A file explorer to replace Windows Explorer, with tabs, previews, instant search and a launcher. | Yes | Yes | **[Download](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.1/TalisFiles-Setup.exe)** |
+| **[Talis Replay](apps/replay/README.md)** | Saves what just happened on screen, with PC, Discord and microphone on [separate tracks](#talis-replay-fix-the-sound-after-the-clip). | Yes | Yes | **[Download](https://github.com/juanigarciadev/talis/releases/download/replay-v0.1.5/TalisReplay-Setup.exe)** |
+| **[Talis Notes](apps/notes/README.md)** | Notes in markdown or plain text, as ordinary files, with links between them. | Yes | Yes | **[Download](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/TalisNotes-Setup.exe)** |
+| **[Talis Shot](apps/shot/README.md)** | Screenshots you can draw on: arrows, boxes, numbered circles, text, pixelate and blur. | Yes | Yes | **[Download](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/TalisShot-Setup.exe)** |
+
+Windows 10 or later (Replay needs version 2004 and a graphics card that encodes H.264). Linux is tried on KDE Plasma
+with Wayland: [what works there](#linux). Each name opens the program's own README.
+
+**Want several?** [Talis](apps/hub/README.md) is one portable program that installs and updates all of them.
 
 <table>
   <tr>
@@ -54,61 +60,24 @@
   </tr>
 </table>
 
+## Talis Files
+
 <img alt="Talis Files in the dark theme, showing a folder in the details list" src="docs/files-list.png" width="100%">
 
 <sub>Talis Files with its default dark theme (Settings, Appearance, lets you choose a lighter or a blacker one).</sub>
 
-## The name
-
-I really like stars. The first time I read "Tauri", while looking for projects made in Rust, I assumed it came
-from *Alpha Centauri*, and I loved the idea: pick a star and keep just a piece of its name.
-
-Full disclosure: I have no idea whether Tauri knows it is named after a star. It is entirely possible that I
-made the whole thing up and they are finding out right now. I liked the idea too much to check.
-
-So this suite is **Talis**, from **Talitha**, a star in the Big Dipper's constellation, Ursa Major. Its name
-comes from the Arabic for "the third".
-
-## Get them all
-
-**[Download Talis](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.0/Talis.exe)**: one portable
-program that installs and updates any of the others. [More info](apps/hub/README.md).
-
-## Programs
-
-| Program | What it is | Runs on | Get it |
-|---------|------------|---------|--------|
-| **[Talis Shot](apps/shot/README.md)** | Screenshots you can draw on: arrows, boxes, ellipses, numbered circles, text, and pixelating or blurring what must not be seen. | Windows 10 and later. Linux (KDE Plasma): in progress | **[Download](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/TalisShot-Setup.exe)** · [More info](apps/shot/README.md) |
-| **[Talis Files](apps/files/README.md)** | A file explorer that replaces Windows Explorer, with tabs, previews, instant search and a launcher. | Windows 10 and later. Linux (KDE Plasma): in progress | **[Download](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.1/TalisFiles-Setup.exe)** · [More info](apps/files/README.md) |
-| **[Talis Replay](apps/replay/README.md)** | Saves what just happened on screen. PC, Discord and microphone stay apart, so you can [take one out after saving](#talis-replay-fix-the-sound-after-the-clip). | Windows 10 (2004) and later, with a graphics card that encodes H.264 | **[Download](https://github.com/juanigarciadev/talis/releases/download/replay-v0.1.5/TalisReplay-Setup.exe)** · [More info](apps/replay/README.md) |
-| **[Talis Notes](apps/notes/README.md)** | Notes in markdown or plain text, as ordinary files, with links between them. | Windows 10 and later. Linux (KDE Plasma): in progress | **[Download](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/TalisNotes-Setup.exe)** · [More info](apps/notes/README.md) |
-
-### Portable and Linux downloads
-
-The same programs without an installer: the `.zip` of Windows runs from any folder and touches nothing else. On Linux, the
-program alone installs for your user with `./TalisFiles-linux-x86_64 --setup` (no administrator rights) and is what the
-programs update from; the `.tar.gz` is the same with its icon and entry; the `.deb` and `.rpm` are system packages (Debian and Ubuntu, Fedora) and the AppImage
-runs on any distribution. Every file is signed, like the installers.
-
-| Program | Windows (portable) | Linux (program alone) | Linux (portable) | Debian and Ubuntu | Fedora | Any distribution |
-|---|---|---|---|---|---|---|
-| **Talis Files** | [.zip](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.1/TalisFiles-0.4.1-windows-portable.zip) | [TalisFiles-linux-x86_64](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.1/TalisFiles-linux-x86_64) | [.tar.gz](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.1/TalisFiles-0.4.1-linux-x86_64.tar.gz) | [.deb](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.1/talis-files_0.4.1_amd64.deb) | [.rpm](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.1/talis-files-0.4.1-1.x86_64.rpm) | [AppImage](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.1/TalisFiles-0.4.1-x86_64.AppImage) |
-| **Talis Shot** | [.zip](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/TalisShot-0.2.0-windows-portable.zip) | [TalisShot-linux-x86_64](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/TalisShot-linux-x86_64) | [.tar.gz](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/TalisShot-0.2.0-linux-x86_64.tar.gz) | [.deb](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/talis-shot_0.2.0_amd64.deb) | [.rpm](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/talis-shot-0.2.0-1.x86_64.rpm) | [AppImage](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/TalisShot-0.2.0-x86_64.AppImage) |
-| **Talis Notes** | [.zip](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/TalisNotes-0.1.1-windows-portable.zip) | [TalisNotes-linux-x86_64](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/TalisNotes-linux-x86_64) | [.tar.gz](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/TalisNotes-0.1.1-linux-x86_64.tar.gz) | [.deb](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/talis-notes_0.1.1_amd64.deb) | [.rpm](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/talis-notes-0.1.1-1.x86_64.rpm) | [AppImage](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/TalisNotes-0.1.1-x86_64.AppImage) |
-| **Talis** | [.zip](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.0/Talis-0.3.0-windows-portable.zip) | [Talis-linux-x86_64](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.0/Talis-linux-x86_64) | [.tar.gz](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.0/Talis-0.3.0-linux-x86_64.tar.gz) | [.deb](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.0/talis_0.3.0_amd64.deb) | [.rpm](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.0/talis-0.3.0-1.x86_64.rpm) | [AppImage](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.0/Talis-0.3.0-x86_64.AppImage) |
-
-Linux is **in progress**: see [below](#linux-in-progress).
-
-## At a glance
+<div align="center">
 
 <table>
   <tr>
-    <td align="center" width="25%"><h3>9×</h3>faster to open a folder, kept running in the background<br><sub>31 ms, Explorer: 279 ms (2.2× from scratch: 125 ms)</sub></td>
-    <td align="center" width="25%"><h3>7×</h3>faster to show the folder, ready to use<br><sub>72 ms in the background, Explorer: 526 ms (2.6× from scratch: 199 ms)</sub></td>
-    <td align="center" width="25%"><h3>8.2×</h3>faster copying 10,000 small files<br><sub>1.9 s, Explorer's engine: 15.5 s</sub></td>
-    <td align="center" width="25%"><h3>5 to 45 ms</h3>to search 1.3 million names<br><sub>the index loads in 57 ms</sub></td>
+    <td align="center" valign="top" width="25%"><h3>9×</h3>faster to open a folder, kept running in the background<br><sub>31 ms, Explorer: 279 ms (2.2× from scratch: 125 ms)</sub></td>
+    <td align="center" valign="top" width="25%"><h3>7×</h3>faster to show the folder, ready to use<br><sub>72 ms in the background, Explorer: 526 ms (2.6× from scratch: 199 ms)</sub></td>
+    <td align="center" valign="top" width="25%"><h3>8.2×</h3>faster copying 10,000 small files<br><sub>1.9 s, Explorer's engine: 15.5 s</sub></td>
+    <td align="center" valign="top" width="25%"><h3>5 to 45 ms</h3>to search 1.3 million names<br><sub>the index loads in 57 ms</sub></td>
   </tr>
 </table>
+
+</div>
 
 <img alt="Copying 10,000 small files from C: to D:, in seconds: robocopy with 16 threads 1.89, Talis Files 1.89, Copy-Item 4.35, robocopy 4.86, the Windows Explorer engine 15.46" src="docs/copy.svg" width="100%">
 
@@ -159,25 +128,11 @@ You can repeat it: `TALIS_BENCH_SRC` and `TALIS_BENCH_DST` set to two folders, t
 
 <sub>Settings, Appearance: light, dark or the system's, three levels of the dark one, and an accent color for the whole suite.</sub>
 
-<p align="center"><img alt="Talis Launcher searching for dis: Discord, two Windows settings and Disk Cleanup" src="docs/launcher.png" width="520"></p>
+<p align="center"><img alt="Talis Launcher searching for fi: Firefox and other installed programs" src="docs/launcher.png" width="520"></p>
 
 <sub>Talis Launcher (`Win+Alt+Space`): programs, files and Windows settings from one box.</sub>
 
 </details>
-
-## Linux (in progress)
-
-Talis Hub, Notes, Files and Shot already run on Linux, tried only on **KDE Plasma with Wayland**. They are published
-in each release as [portable and Linux downloads](#portable-and-linux-downloads), or you can build them from the source
-(below) and run each program's own installer (`talis-files --setup`, `talis-shot --setup`, `talis-notes --setup`).
-Replay does not run there yet.
-
-- **Files:** the launcher with the Super key, the icon next to the clock, network locations (shared folders, SFTP and
-  WebDAV through KDE), and video and sound preview (needs `ffmpeg`).
-- **Shot:** the same marks as on Windows, with Print Screen taken from whichever program has it and given back when
-  you turn it off. The selection can cross several monitors.
-- What is still missing, above all the **global shortcuts and the launcher on desktops other than Plasma**, is listed in
-  [Talis Shot](apps/shot/README.md#linux-in-progress) and [Talis Files](apps/files/README.md#linux-in-progress).
 
 ## Talis Replay: fix the sound after the clip
 
@@ -193,53 +148,105 @@ you decide what is heard **after** saving.
 The clip plays anywhere with everything mixed, and a video editor also finds each track on its own. Separate tracks
 are on by default; Discord gets its own when it is open while you record.
 
+<p align="center"><img alt="Talis Replay's library: six clips with their length and size" src="apps/replay/docs/library.png" width="600"></p>
+
 It also records on demand with pause, compresses a clip to fit in Discord, and records any of your monitors. More in [its README](apps/replay/README.md).
 
-## Roadmap
+<div align="center">
 
-Ideas for later, in no particular order. What belongs to one program is in its own README.
+<table>
+  <tr>
+    <td align="center" valign="top" width="33%"><h3>0.3%</h3>of the processor while it records<br><sub>a 1080p screen at 60 frames a second</sub></td>
+    <td align="center" valign="top" width="33%"><h3>120 MB</h3>of memory<br><sub>keeping the last 30 seconds ready to save</sub></td>
+    <td align="center" valign="top" width="33%"><h3>3</h3>sounds kept apart<br><sub>PC, Discord and microphone</sub></td>
+  </tr>
+</table>
 
-<details>
-<summary><b>The ideas</b></summary>
+<sub>Measured on Linux, with a Ryzen 5 5600G and a Radeon RX 7600; the graphics card does the encoding.</sub>
 
+</div>
 
-- [ ] **A clipboard history:** text, pictures and files copied before, with search and pinned items, that never keeps
-  what a password manager marks as private.
-- [ ] **Linux and macOS.** Linux is in progress (see [above](#linux-in-progress); tried only on KDE Plasma with Wayland):
-  Talis Hub, Notes, Files and Shot run there; Replay does not yet. What is still missing, above all **global shortcuts and the launcher on desktops other
-  than Plasma** (GNOME, X11 sessions, tiling compositors), is listed in [Talis Shot](apps/shot/README.md#linux-in-progress).
-  macOS has not been started. Until now the programs were Windows only. The interface already comes from
-  [GPUI](https://crates.io/crates/gpui), which also runs on both, so the work is the code that talks to Windows.
-  The first step, for the two programs, is the same: **put everything that touches the system behind one layer per
-  operating system** (`#[cfg(windows)]` / `#[cfg(unix)]` / `#[cfg(target_os = "macos")]`), with the same functions
-  and a Windows implementation that stays as it is. That layer holds:
-  - Capturing the screen (Talis Shot): X11 is direct; Wayland and macOS ask the system for permission through a
-    portal or a prompt.
-  - Global shortcuts, the tray icon, the launcher and the window frame.
-  - Installing and updating: an installer and updater for each system instead of the `.exe`.
-  - In Talis Files: the Windows context menu (`shellmenu.rs`), being the default explorer and the "Open in" entry
-    (`system.rs`), drive letters, `.lnk` shortcuts, file attributes, network drives and the whole-computer search,
-    which reads the NTFS index.
+## Talis Notes: notes that stay yours
 
-  With that layer, a system is a new implementation of it, not a rewrite. Talis Shot is the smaller one and goes
-  first; for Talis Files the first goal would be to browse, preview and operate on files, leaving out replacing
-  the system's explorer.
+Notes in markdown or plain text, kept as ordinary files in your documents: no database and no format of its own. Search,
+`#tags`, today's note, links between notes and a graph of them. More in [its README](apps/notes/README.md).
 
-</details>
+<p align="center"><img alt="Talis Notes' first screen: search, tags and the recent notes" src="apps/notes/docs/home.png" width="600"></p>
+
+<div align="center">
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="50%"><h3>119 ms</h3>to open its window<br><sub>from launching it</sub></td>
+    <td align="center" valign="top" width="50%"><h3>56 MB</h3>of memory<br><sub>with its first screen open</sub></td>
+  </tr>
+</table>
+
+<sub>Measured on Linux, with a Ryzen 5 5600G.</sub>
+
+</div>
+
+## Talis Shot: draw on your screenshots
+
+Press **Print Screen**, choose the area, mark it up and paste it wherever you want: no window to open. Arrows, boxes,
+ellipses, numbered circles, text, a marker, and pixelating or blurring what must not be seen. More in
+[its README](apps/shot/README.md).
+
+<p align="center"><img alt="A selected area with a handwritten WOW, a marker, a curve, an arrow, a box, numbers, a pixelated key and the toolbar" src="apps/shot/docs/capture.png" width="720"></p>
+
+<div align="center">
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="50%"><h3>66 MB</h3>of memory while you select<br><sub>on one 1280×800 screen</sub></td>
+    <td align="center" valign="top" width="50%"><h3>0</h3>processes between captures<br><sub>the key starts it, and it ends with the capture</sub></td>
+  </tr>
+</table>
+
+<sub>Measured on Linux, with a Ryzen 5 5600G. On Windows it stays next to the clock.</sub>
+
+</div>
 
 ## Installing
 
-1. Click **Download** next to the program you want: it gets the installer of its newest version. **More info** opens
-   that program's own README.
-2. Run it, choose your options and press **Install**. Each option can be changed later from inside the program
-   (its Settings, or the menu of its icon), with no need to run the installer again.
+1. **Download** the program you want from the [table](#programs): it is the installer of its newest version.
+2. Run it, choose your options and press **Install**. Each option can be changed later from inside the program (its
+   Settings, or the menu of its icon). One of them is **Icon in the tray**, off unless you choose it.
 
-Older versions are in [Releases](https://github.com/juanigarciadev/talis/releases).
+The installers are not code-signed yet, so Windows or your antivirus may warn you the first time: **More info → Run
+anyway**. Each release links to its [VirusTotal](https://www.virustotal.com) scan. Programs update themselves and are
+removed from *Installed apps*. Older versions are in [Releases](https://github.com/juanigarciadev/talis/releases).
+All of them speak English, or Spanish when the system is in Spanish.
 
-The installers are not signed yet, so Windows may warn you the first time: **More info → Run anyway**.
-Each program updates itself from then on, and is removed from *Installed apps* in Windows.
+> [!IMPORTANT]
+> **Get Talis only from this repository's [Releases](https://github.com/juanigarciadev/talis/releases).** An installer
+> offered anywhere else is not from this project. Every release file is signed, and the programs only install an
+> update whose signature checks out.
+
+### Portable and Linux downloads
+
+<details>
+<summary><b>Without an installer, and packages for Linux</b></summary>
+
+The same programs without an installer: the `.zip` of Windows runs from any folder and touches nothing else. On Linux, the
+program alone installs for your user with `./TalisFiles-linux-x86_64 --setup` (no administrator rights) and is what the
+programs update from; the `.tar.gz` is the same with its icon and entry; the `.deb` and `.rpm` are system packages (Debian and Ubuntu, Fedora) and the AppImage
+runs on any distribution. Every file is signed, like the installers.
+
+| Program | Windows (portable) | Linux (program alone) | Linux (portable) | Debian and Ubuntu | Fedora | Any distribution |
+|---|---|---|---|---|---|---|
+| **Talis Files** | [.zip](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.1/TalisFiles-0.4.1-windows-portable.zip) | [TalisFiles-linux-x86_64](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.1/TalisFiles-linux-x86_64) | [.tar.gz](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.1/TalisFiles-0.4.1-linux-x86_64.tar.gz) | [.deb](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.1/talis-files_0.4.1_amd64.deb) | [.rpm](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.1/talis-files-0.4.1-1.x86_64.rpm) | [AppImage](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.1/TalisFiles-0.4.1-x86_64.AppImage) |
+| **Talis Replay** | [.zip](https://github.com/juanigarciadev/talis/releases/download/replay-v0.2.0/TalisReplay-0.2.0-windows-portable.zip) | [TalisReplay-linux-x86_64](https://github.com/juanigarciadev/talis/releases/download/replay-v0.2.0/TalisReplay-linux-x86_64) | [.tar.gz](https://github.com/juanigarciadev/talis/releases/download/replay-v0.2.0/TalisReplay-0.2.0-linux-x86_64.tar.gz) | [.deb](https://github.com/juanigarciadev/talis/releases/download/replay-v0.2.0/talis-replay_0.2.0_amd64.deb) | [.rpm](https://github.com/juanigarciadev/talis/releases/download/replay-v0.2.0/talis-replay-0.2.0-1.x86_64.rpm) | [AppImage](https://github.com/juanigarciadev/talis/releases/download/replay-v0.2.0/TalisReplay-0.2.0-x86_64.AppImage) |
+| **Talis Notes** | [.zip](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/TalisNotes-0.1.1-windows-portable.zip) | [TalisNotes-linux-x86_64](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/TalisNotes-linux-x86_64) | [.tar.gz](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/TalisNotes-0.1.1-linux-x86_64.tar.gz) | [.deb](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/talis-notes_0.1.1_amd64.deb) | [.rpm](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/talis-notes-0.1.1-1.x86_64.rpm) | [AppImage](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/TalisNotes-0.1.1-x86_64.AppImage) |
+| **Talis Shot** | [.zip](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/TalisShot-0.2.0-windows-portable.zip) | [TalisShot-linux-x86_64](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/TalisShot-linux-x86_64) | [.tar.gz](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/TalisShot-0.2.0-linux-x86_64.tar.gz) | [.deb](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/talis-shot_0.2.0_amd64.deb) | [.rpm](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/talis-shot-0.2.0-1.x86_64.rpm) | [AppImage](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/TalisShot-0.2.0-x86_64.AppImage) |
+| **Talis** | [.zip](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.0/Talis-0.3.0-windows-portable.zip) | [Talis-linux-x86_64](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.0/Talis-linux-x86_64) | [.tar.gz](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.0/Talis-0.3.0-linux-x86_64.tar.gz) | [.deb](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.0/talis_0.3.0_amd64.deb) | [.rpm](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.0/talis-0.3.0-1.x86_64.rpm) | [AppImage](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.0/Talis-0.3.0-x86_64.AppImage) |
+
+</details>
 
 ### Checking your installer
+
+<details>
+<summary><b>How to check that a file is the one published here</b></summary>
 
 Right now this repository is the **only** place where Talis can be downloaded. An installer offered anywhere
 else is not from this project.
@@ -262,10 +269,56 @@ installing an update; to check one by hand, use [minisign](https://jedisct1.gith
 minisign -Vm .\TalisFiles-Setup.exe -P RWRNVVm7bs+edPvyS0nENPz8ELTvNERWS7312Wh2HD04uNSdKbih90o3
 ```
 
-Releases link to a [VirusTotal](https://www.virustotal.com) scan of their installer. How to report a problem, and
-what the programs change in your system, is in the [security policy](SECURITY.md).
+How to report a problem, and what the programs change in your system, is in the [security policy](SECURITY.md).
 
-All programs speak English, or Spanish when Windows is in Spanish.
+</details>
+
+## Linux
+
+Every program runs on Linux, tried on **KDE Plasma with Wayland**, and is meant to have the same features as on Windows,
+adapted to each system. Each release has its
+[portable and Linux downloads](#portable-and-linux-downloads). Files, Shot, Notes and Replay install themselves for your user with `--setup` (`talis-files --setup`).
+
+- **Files:** the launcher with the Super key, the icon next to the clock, network locations (shared folders, SFTP and
+  WebDAV through KDE), and video and sound preview (needs `ffmpeg`).
+- **Shot:** the same marks as on Windows, with Print Screen taken from whichever program has it and given back when
+  you turn it off. The selection can cross several monitors.
+- **Replay:** the recorder, its global shortcuts, the library and the editor, with PC, Discord and microphone apart.
+  It needs a graphics card that encodes H.264 or AV1 through VA-API.
+- What is still missing, above all the **global shortcuts and the launcher on desktops other than Plasma**, is listed in
+  [Talis Shot](apps/shot/README.md#linux) and [Talis Files](apps/files/README.md#linux).
+
+## Roadmap
+
+Ideas for later, in no particular order. What belongs to one program is in its own README.
+
+<details>
+<summary><b>The ideas</b></summary>
+
+
+- [ ] **A clipboard history:** text, pictures and files copied before, with search and pinned items, that never keeps
+  what a password manager marks as private.
+- [ ] **Linux and macOS.** The programs run on Linux (see [above](#linux); tried only on KDE Plasma with
+  Wayland). What is still missing, above all **global shortcuts and the launcher on desktops other
+  than Plasma** (GNOME, X11 sessions, tiling compositors), is listed in [Talis Shot](apps/shot/README.md#linux).
+  macOS has not been started. Until now the programs were Windows only. The interface already comes from
+  [GPUI](https://crates.io/crates/gpui), which also runs on both, so the work is the code that talks to Windows.
+  The first step, for the two programs, is the same: **put everything that touches the system behind one layer per
+  operating system** (`#[cfg(windows)]` / `#[cfg(unix)]` / `#[cfg(target_os = "macos")]`), with the same functions
+  and a Windows implementation that stays as it is. That layer holds:
+  - Capturing the screen (Talis Shot): X11 is direct; Wayland and macOS ask the system for permission through a
+    portal or a prompt.
+  - Global shortcuts, the tray icon, the launcher and the window frame.
+  - Installing and updating: an installer and updater for each system instead of the `.exe`.
+  - In Talis Files: the Windows context menu (`shellmenu.rs`), being the default explorer and the "Open in" entry
+    (`system.rs`), drive letters, `.lnk` shortcuts, file attributes, network drives and the whole-computer search,
+    which reads the NTFS index.
+
+  With that layer, a system is a new implementation of it, not a rewrite. Talis Shot is the smaller one and goes
+  first; for Talis Files the first goal would be to browse, preview and operate on files, leaving out replacing
+  the system's explorer.
+
+</details>
 
 ## Building from source
 
@@ -274,8 +327,8 @@ All programs speak English, or Spanish when Windows is in Spanish.
 
 Developed on Windows 10 with Rust 1.100 (`x86_64-pc-windows-gnu` toolchain), and on Linux (Fedora, KDE Plasma) with
 the usual `x86_64-unknown-linux-gnu` one. No Visual Studio or Windows SDK needed. The steps below are for Windows; on
-Linux, `cargo build --release -p talis-files -p talis-shot -p talis-notes -p talis-hub` is enough once GPUI's system
-libraries are installed (Replay does not build there yet).
+Linux, `cargo build --release` is enough once the system libraries are installed
+([which ones](CONTRIBUTING.md#on-linux)).
 
 1. Install Rust with [rustup](https://rustup.rs) and the GNU toolchain.
 2. Unpack [w64devkit](https://github.com/skeeto/w64devkit) into `%USERPROFILE%\w64devkit` and add its `bin` to
@@ -290,7 +343,8 @@ Some programs need something else; see their README.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). Every program is meant to have the same features on Windows and on Linux: a
+change for only one of them is welcome, but has to say so.
 
 ## Repository
 
@@ -314,10 +368,21 @@ GPUI does not build as is with the GNU toolchain; this folder solves it:
 
 ### Releasing
 
-`./publish.sh files 0.2.0` bumps that program's version, builds, tests, tags `files-v0.2.0` and publishes a
-GitHub release with its installer. Each program has its own versions. With a
-[VirusTotal API key](https://www.virustotal.com/gui/my-apikey) in `VT_API_KEY`, it also uploads the installer there
-and links the scan in the release notes.
+Each program has its own versions, one for both systems. How to publish one is in
+[CONTRIBUTING.md](CONTRIBUTING.md#releasing-maintainer). With a
+[VirusTotal API key](https://www.virustotal.com/gui/my-apikey) in `VT_API_KEY`, `publish.sh` also uploads the
+installer there and links the scan in the release notes.
+
+## The name
+
+I really like stars. The first time I read "Tauri", while looking for projects made in Rust, I assumed it came
+from *Alpha Centauri*, and I loved the idea: pick a star and keep just a piece of its name.
+
+Full disclosure: I have no idea whether Tauri knows it is named after a star. It is entirely possible that I
+made the whole thing up and they are finding out right now. I liked the idea too much to check.
+
+So this suite is **Talis**, from **Talitha**, a star in the Big Dipper's constellation, Ursa Major. Its name
+comes from the Arabic for "the third".
 
 ## License
 

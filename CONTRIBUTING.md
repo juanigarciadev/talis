@@ -46,6 +46,7 @@ names on both sides so the rest of the program does not care:
 | Talking to the system (Files) | `system.rs` | `system_linux.rs` |
 | Icon next to the clock | `tray.rs`, `shared/src/tray_windows.rs` | `tray_linux.rs`, `shared/src/tray_linux.rs` |
 | Installing (Shot, Notes) | `install.rs` | `install_linux.rs` |
+| Talis Replay | `main.rs`, `engine.rs`, `windows_host.rs` | `linux/` |
 
 For small differences, `#[cfg(windows)]` and `#[cfg(not(windows))]` beside each other are enough.
 
@@ -64,6 +65,9 @@ On Fedora:
 ```sh
 sudo dnf install clang alsa-lib-devel fontconfig-devel libxcb-devel libxkbcommon-devel libxkbcommon-x11-devel \
     openssl-devel vulkan-loader-devel wayland-devel
+# Talis Replay: to build it, and to run it
+sudo dnf install gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-bad-free pipewire-gstreamer \
+    ffmpeg-free wl-clipboard
 ```
 
 Other distributions need the same libraries under their own names.

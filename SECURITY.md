@@ -53,7 +53,16 @@ Talis Shot:
 
 - Installs new versions by itself when it starts.
 - Captures stay on your computer unless you share them.
-The icon in the tray (Shot, Notes and Files; off unless chosen):
+
+Talis Replay:
+
+- Records the screen and the sound while it runs, and keeps only the last seconds, in memory. It writes to disk when you
+  save a clip or start a recording. Nothing is uploaded.
+- Starts with the session only if you choose it.
+- On Linux it asks once, through the desktop, which screen to record and remembers that permission; to keep sounds apart
+  it adds virtual audio outputs and links programs to them, which go away when it closes.
+
+The icon in the tray (Shot, Notes, Files and Replay; off unless chosen):
 
 - For Notes, and Shot on Linux, a small copy of the program stays running to hold it and starts with the session
   (`HKCU\...\Run`, or `~/.config/autostart`). Turning it off or uninstalling removes both.
