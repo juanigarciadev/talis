@@ -18,6 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[cfg(windows)]
 use windows::core::HSTRING;
 
+use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_component::{
     Root,
     input::{InputEvent, InputState},
@@ -73,6 +74,8 @@ pub struct Settings {
     /// A version newer than this one, waiting to be installed.
     newer: Option<String>,
     pub focus: FocusHandle,
+    /// Of the settings page.
+    scroll: gpui::ScrollHandle,
 }
 
 impl Settings {
@@ -107,15 +110,25 @@ impl Settings {
         }
         self.library.loading = true;
         cx.spawn(async move |this, cx| {
-            for path in missing {
-                let wanted = path.clone();
-                let info = cx.background_executor().spawn(async move { library::read(&wanted) }).await;
-                let shown = this.update(cx, |this, cx| {
-                    this.library.info.insert(path, info);
-                    cx.notify();
-                });
-                if shown.is_err() {
-                    return;
+            // A few at a time, newest first, so that the ones in sight show at once.
+            let at_once = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(2, 6));
+            for group in missing.chunks(at_once) {
+                let reading: Vec<_> = group
+                    .iter()
+                    .map(|path| {
+                        let wanted = path.clone();
+                        (path.clone(), cx.background_executor().spawn(async move { library::read(&wanted) }))
+                    })
+                    .collect();
+                for (path, info) in reading {
+                    let info = info.await;
+                    let shown = this.update(cx, |this, cx| {
+                        this.library.info.insert(path, info);
+                        cx.notify();
+                    });
+                    if shown.is_err() {
+                        return;
+                    }
                 }
             }
             let _ = this.update(cx, |this, _| this.library.loading = false);
@@ -521,12 +534,18 @@ impl Render for Settings {
             true => (first, second_column.child(cost.mx_0()), None),
             false => (first, second_column, Some(div().flex().justify_center().flex_none().child(cost.w_full().max_w(px(528.0))))),
         };
-        let body = div().id("body").flex_1().min_h_0().overflow_y_scroll().child(
+        let body = div().id("body").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(
             div().flex().justify_center().pb(px(16.0)).map(|d| match wide {
                 true => d.items_start().gap(px(24.0)).child(first).child(second_column),
                 false => d.flex_col().items_center().child(first.w_full().flex_none()).child(second_column.w_full().flex_none()),
             }),
         );
+        let body = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(body)
+            .child(div().absolute().inset_0().child(Scrollbar::vertical(&self.scroll).viewport_from_layout().mode(ScrollbarMode::Always)));
         div()
             .relative()
             .track_focus(&self.focus)
@@ -599,14 +618,15 @@ pub fn run(settings: bool) {
                 .detach();
                 // The "in use" line follows the recording program.
                 cx.spawn(async move |this, cx| {
-                    for tick in 1u32.. {
-                        cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                    for tick in 0u32.. {
+                        cx.background_executor().spawn(async { crate::host::poll() }).await;
                         if this.update(cx, |this: &mut Settings, cx| {
                             let recording = recording_state();
                             if recording != this.recording {
                                 this.recording = recording;
                                 cx.notify();
                             }
+                            // The first answer is shown as soon as it comes.
                             if tick % 4 == 0 {
                                 this.now = using_now();
                                 this.refresh(cx);
@@ -615,6 +635,7 @@ pub fn run(settings: bool) {
                         }).is_err() {
                             break;
                         }
+                        cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
                     }
                 })
                 .detach();
@@ -631,6 +652,7 @@ pub fn run(settings: bool) {
                     recording: recording_state(),
                     newer: None,
                     focus: cx.focus_handle(),
+                    scroll: Default::default(),
                 };
                 view.refresh(cx);
                 view

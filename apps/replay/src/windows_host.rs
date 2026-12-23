@@ -77,6 +77,9 @@ pub fn reload() -> bool {
     !unsafe { FindWindowW(crate::CLASS, None).is_ok_and(|w| SendMessageW(w, crate::WM_RELOAD, None, None).0 == 0) }
 }
 
+/// Windows answers at once: nothing is asked apart.
+pub fn poll() {}
+
 pub fn screen_size() -> (u32, u32) {
     unsafe { (GetSystemMetrics(SM_CXSCREEN) as u32, GetSystemMetrics(SM_CYSCREEN) as u32) }
 }

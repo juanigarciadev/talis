@@ -313,8 +313,13 @@ fn background() {
             }
             // The settings changed.
             Some("reload") => {
+                let before = captured(config::current());
                 config::reload();
-                engine = restart(engine);
+                // Starting the capture again takes seconds and nothing is recorded meanwhile: a sound or a
+                // shortcut does not ask for it.
+                if captured(config::current()) != before {
+                    engine = restart(engine);
+                }
                 // The shortcuts are asked for again with the new keys.
                 desktop::apply_keys();
                 if config::current().tray != icon.is_some() {
@@ -329,6 +334,25 @@ fn background() {
         keep_within_limit();
     }
     let _ = std::fs::remove_file(path);
+}
+
+/// The settings the capture is built from: the others can change while it runs.
+fn captured(config: config::Config) -> config::Config {
+    config::Config {
+        card: false,
+        sound: false,
+        corner: 0,
+        tray: false,
+        discord_mb: 0,
+        limit_gb: 0,
+        folder: String::new(),
+        shortcut: String::new(),
+        record_shortcut: String::new(),
+        // Whether there is a second length does change what is kept in memory.
+        shortcut2: if config.shortcut2.is_empty() { String::new() } else { "on".into() },
+        seconds2: if config.shortcut2.is_empty() { 0 } else { config.seconds2 },
+        ..config
+    }
 }
 
 /// Builds the capture again, keeping what is in memory, and trying until there is a screen to capture. A recording
