@@ -231,8 +231,8 @@ pub fn rename(path: &Path, wanted: &str) -> Option<PathBuf> {
     }
     let extension = path.extension().unwrap_or_default().to_string_lossy();
     let to = path.with_file_name(format!("{clean}.{extension}"));
-    // Only a change of capitals may find itself there.
-    let free = !to.exists() || clean.to_lowercase() == name(path).to_lowercase();
+    // Only a change of capitals may find itself there, where the disk does not tell them apart.
+    let free = !to.exists() || talis_shared::fsx::same_entry(path, &to);
     (free && fs::rename(path, &to).is_ok()).then_some(to)
 }
 
