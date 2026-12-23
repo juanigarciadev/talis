@@ -34,7 +34,7 @@
 | Program | What it is | Windows | Linux | Get it |
 |---|---|:-:|:-:|:-:|
 | **[Talis Files](apps/files/README.md)** | A file explorer to replace Windows Explorer, with tabs, previews, instant search and a launcher. | Yes | Yes | **[Download](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.1/TalisFiles-Setup.exe)** |
-| **[Talis Replay](apps/replay/README.md)** | Saves what just happened on screen, with PC, Discord and microphone on [separate tracks](#talis-replay-fix-the-sound-after-the-clip). | Yes | Yes | **[Download](https://github.com/juanigarciadev/talis/releases/download/replay-v0.1.5/TalisReplay-Setup.exe)** |
+| **[Talis Replay](apps/replay/README.md)** | Saves what just happened on screen, with PC, Discord and microphone on [separate tracks](#talis-replay-fix-the-sound-after-the-clip). | Yes | Yes | **[Download](https://github.com/juanigarciadev/talis/releases/download/replay-v0.2.0/TalisReplay-Setup.exe)** |
 | **[Talis Notes](apps/notes/README.md)** | Notes in markdown or plain text, as ordinary files, with links between them. | Yes | Yes | **[Download](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/TalisNotes-Setup.exe)** |
 | **[Talis Shot](apps/shot/README.md)** | Screenshots you can draw on: arrows, boxes, numbered circles, text, pixelate and blur. | Yes | Yes | **[Download](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/TalisShot-Setup.exe)** |
 

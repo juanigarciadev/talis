@@ -34,7 +34,7 @@
 | Programa | Qué es | Windows | Linux | Descargar |
 |---|---|:-:|:-:|:-:|
 | **[Talis Files](apps/files/README.md)** | Un explorador de archivos que reemplaza al de Windows, con pestañas, vistas previas, búsqueda instantánea y un lanzador. | Sí | Sí | **[Descargar](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.1/TalisFiles-Setup.exe)** |
-| **[Talis Replay](apps/replay/README.md)** | Guarda lo que acaba de pasar en la pantalla, con la PC, Discord y el micrófono en [pistas separadas](#talis-replay-arreglá-el-sonido-después-del-clip). | Sí | Sí | **[Descargar](https://github.com/juanigarciadev/talis/releases/download/replay-v0.1.5/TalisReplay-Setup.exe)** |
+| **[Talis Replay](apps/replay/README.md)** | Guarda lo que acaba de pasar en la pantalla, con la PC, Discord y el micrófono en [pistas separadas](#talis-replay-arreglá-el-sonido-después-del-clip). | Sí | Sí | **[Descargar](https://github.com/juanigarciadev/talis/releases/download/replay-v0.2.0/TalisReplay-Setup.exe)** |
 | **[Talis Notes](apps/notes/README.md)** | Notas en markdown o texto plano, como archivos comunes, con enlaces entre ellas. | Sí | Sí | **[Descargar](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.1/TalisNotes-Setup.exe)** |
 | **[Talis Shot](apps/shot/README.md)** | Capturas sobre las que se puede dibujar: flechas, cajas, círculos numerados, texto, pixelar y desenfocar. | Sí | Sí | **[Descargar](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.0/TalisShot-Setup.exe)** |
 

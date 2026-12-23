@@ -3,7 +3,7 @@
 Save what just happened on screen. It keeps the last seconds in memory and writes them to an MP4 when you press
 **Ctrl+Alt+S**. The graphics card does the encoding.
 
-**[Download](https://github.com/juanigarciadev/talis/releases/download/replay-v0.1.5/TalisReplay-Setup.exe)**
+**[Download](https://github.com/juanigarciadev/talis/releases/download/replay-v0.2.0/TalisReplay-Setup.exe)**
 
 Windows and [Linux](#linux). Part of the [Talis suite](../../README.md).
 
