@@ -688,6 +688,13 @@ fn main() {
         // The same options as the installer, as switches inside the program.
         Some("--settings") => return setup::manage(install::product()),
         Some("--update") => done(install::update()),
+        Some("--tray") => {
+            return talis_shared::tray::run(talis_shared::tray::Tray {
+                name: "Talis Notes",
+                open: &[],
+                items: vec![(talis_shared::i18n::tr("Settings", "Ajustes"), &["--settings"])],
+            });
+        }
         Some("--uninstall") => done(install::uninstall()),
         // Opened by hand as TalisNotes-Setup.exe: it is the installer.
         #[cfg(windows)]

@@ -66,6 +66,7 @@ pub fn install(offer: bool) -> io::Result<()> {
 
 /// Removes the program and what it remembers. The notes stay where they are.
 pub fn uninstall() -> io::Result<()> {
+    talis_shared::tray::set(APP, std::path::Path::new(""), false)?;
     crate::single::stop();
     let _ = fs::remove_file(start_menu_link(APP)?);
     talis_shared::install::remove_icon(APP);
@@ -94,8 +95,11 @@ pub fn product() -> setup::Product {
             title: tr("Show in \"Open with\"", "Aparecer en «Abrir con»").into(),
             detail: tr("For .md and .txt files.", "Para archivos .md y .txt.").into(),
             on: offered() || !installed(),
-        }],
-        install: |on| install(on[0]),
+        }, talis_shared::tray::choice(talis_shared::tray::enabled(APP))],
+        install: |on| {
+            install(on[0])?;
+            talis_shared::tray::set(APP, &install_dir(APP)?.join(EXE), on[1])
+        },
         open: open_notes,
         tip: None,
     }
