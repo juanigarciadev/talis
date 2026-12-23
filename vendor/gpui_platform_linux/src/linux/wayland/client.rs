@@ -329,11 +329,16 @@ pub struct InProgressOutput {
     size: Option<Size<DevicePixels>>,
     subpixel: Option<wl_output::Subpixel>,
     refresh_interval: Option<Duration>,
+    /// Turned a quarter: the mode says the panel's width and height, not those on the desktop.
+    sideways: bool,
 }
 
 impl InProgressOutput {
     fn complete(&self) -> Option<Output> {
-        if let Some((position, size)) = self.position.zip(self.size) {
+        if let Some((position, mut size)) = self.position.zip(self.size) {
+            if self.sideways {
+                std::mem::swap(&mut size.width, &mut size.height);
+            }
             let scale = self.scale.unwrap_or(1);
             Some(Output {
                 name: self.name.clone(),
@@ -1780,7 +1785,9 @@ impl Dispatch<wl_output::WlOutput, ()> for WaylandClientStatePtr {
             wl_output::Event::Scale { factor } => {
                 in_progress_output.scale = Some(factor);
             }
-            wl_output::Event::Geometry { x, y, subpixel, .. } => {
+            wl_output::Event::Geometry { x, y, subpixel, transform, .. } => {
+                use wl_output::Transform;
+                in_progress_output.sideways = matches!(transform, WEnum::Value(Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270));
                 in_progress_output.position = Some(point(DevicePixels(x), DevicePixels(y)));
                 if let WEnum::Value(subpixel) = subpixel {
                     in_progress_output.subpixel = Some(subpixel);
