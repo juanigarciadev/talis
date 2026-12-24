@@ -550,6 +550,8 @@ enum Action {
     Properties,
     SendToPhone,
     VerifyHash,
+    #[cfg(not(windows))]
+    SetWallpaper(PathBuf),
     FolderProperties,
     ToggleGrid,
     ToggleHidden,
@@ -2245,7 +2247,7 @@ impl App {
             | Action::Tag(_)
             | Action::RunCommand(_) => false,
             #[cfg(not(windows))]
-            Action::NewFile(_) => false,
+            Action::NewFile(_) | Action::SetWallpaper(_) => false,
             _ => true,
         }
     }
@@ -2594,6 +2596,20 @@ impl App {
                 if let Some(file) = self.targets().into_iter().next() {
                     self.verify_hash(file);
                 }
+            }
+            #[cfg(not(windows))]
+            Action::SetWallpaper(picture) => {
+                if self.job.is_some() {
+                    return;
+                }
+                self.spawn_job(move |progress| {
+                    let mut done = Done::default();
+                    progress.say(tr("Setting the wallpaper", "Poniendo el fondo de pantalla"));
+                    if let Err(e) = desktop_linux::set_wallpaper(&picture) {
+                        done.errors.push(trf!("Could not set the wallpaper: {e}", "No se pudo poner el fondo de pantalla: {e}"));
+                    }
+                    done
+                });
             }
             Action::ToggleHidden => self.show_hidden = !self.show_hidden,
             Action::ToggleGrid => {

@@ -241,6 +241,10 @@ impl App {
         {
             open.used = Instant::now();
         }
+        #[cfg(not(windows))]
+        if matches!(action, Action::SetWallpaper(_)) {
+            return false;
+        }
         !matches!(
             action,
             Action::Cut

@@ -1927,7 +1927,22 @@ impl Explorer {
             MenuPart::More(_) => MenuPart::Shell(self.app.shell_items.clone()),
             other => other,
         };
-        parts.into_iter().map(windows).collect()
+        #[allow(unused_mut)]
+        let mut parts: Vec<MenuPart> = parts.into_iter().map(windows).collect();
+        // Windows brings this one itself, among its own commands.
+        #[cfg(not(windows))]
+        if let [picture] = &self.app.targets()[..]
+            && ops::is_image(picture)
+            && picture.extension().is_some_and(|e| !e.eq_ignore_ascii_case("ico"))
+            && picture.is_file()
+            && crate::desktop_linux::sets_wallpaper()
+        {
+            let label = tr("Set as wallpaper", "Establecer como fondo de pantalla");
+            let entry = MenuPart::Entry(Lucide::Wallpaper, label.into(), SharedString::default(), Action::SetWallpaper(picture.clone()), None);
+            let at = parts.iter().position(|p| matches!(p, MenuPart::Separator)).unwrap_or(parts.len());
+            parts.insert(at, entry);
+        }
+        parts
     }
 
     fn parts_of(&self, slots: &[config::Slot], path: Option<&Path>) -> Vec<MenuPart> {
