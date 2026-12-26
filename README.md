@@ -33,10 +33,10 @@
 
 | Program | What it is | Windows | Linux | Get it |
 |---|---|:-:|:-:|:-:|
-| **[Talis Files](apps/files/README.md)** | A file explorer to replace Windows Explorer, with tabs, previews, instant search and a launcher. | Yes | Yes | **[Download](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.2/TalisFiles-Setup.exe)** |
-| **[Talis Replay](apps/replay/README.md)** | Saves what just happened on screen, with PC, Discord and microphone on [separate tracks](#talis-replay-fix-the-sound-after-the-clip). | Yes | Yes | **[Download](https://github.com/juanigarciadev/talis/releases/download/replay-v0.2.0/TalisReplay-Setup.exe)** |
-| **[Talis Notes](apps/notes/README.md)** | Notes in markdown or plain text, as ordinary files, with links between them. | Yes | Yes | **[Download](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.2/TalisNotes-Setup.exe)** |
-| **[Talis Shot](apps/shot/README.md)** | Screenshots you can draw on: arrows, boxes, numbered circles, text, pixelate and blur. | Yes | Yes | **[Download](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.2/TalisShot-Setup.exe)** |
+| **[Talis Files](apps/files/README.md)** | A file explorer to replace Windows Explorer, with tabs, previews, instant search and a launcher. | Yes | Yes | **[Windows](https://github.com/juanigarciadev/talis/releases/download/files-v0.4.2/TalisFiles-Setup.exe)**<br>**[Linux](#portable-and-linux-downloads)** |
+| **[Talis Replay](apps/replay/README.md)** | Saves what just happened on screen, with PC, Discord and microphone on [separate tracks](#talis-replay-fix-the-sound-after-the-clip). | Yes | Yes | **[Windows](https://github.com/juanigarciadev/talis/releases/download/replay-v0.2.0/TalisReplay-Setup.exe)**<br>**[Linux](#portable-and-linux-downloads)** |
+| **[Talis Notes](apps/notes/README.md)** | Notes in markdown or plain text, as ordinary files, with links between them. | Yes | Yes | **[Windows](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.2/TalisNotes-Setup.exe)**<br>**[Linux](#portable-and-linux-downloads)** |
+| **[Talis Shot](apps/shot/README.md)** | Screenshots you can draw on: arrows, boxes, numbered circles, text, pixelate and blur. | Yes | Yes | **[Windows](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.2/TalisShot-Setup.exe)**<br>**[Linux](#portable-and-linux-downloads)** |
 
 Windows 10 or later (Replay needs version 2004 and a graphics card that encodes H.264). Linux is tried on KDE Plasma
 with Wayland: [what works there](#linux). Each name opens the program's own README.
@@ -209,7 +209,8 @@ ellipses, numbered circles, text, a marker, and pixelating or blurring what must
 
 ## Installing
 
-1. **Download** the program you want from the [table](#programs): it is the installer of its newest version.
+1. **Download** the program you want from the [table](#programs): on Windows it is the installer of its newest version, and on Linux pick the
+   file for your system [below](#portable-and-linux-downloads).
 2. Run it, choose your options and press **Install**. Each option can be changed later from inside the program (its
    Settings, or the menu of its icon). One of them is **Icon in the tray**, off unless you choose it.
 
@@ -225,9 +226,6 @@ All of them speak English, or Spanish when the system is in Spanish.
 
 ### Portable and Linux downloads
 
-<details>
-<summary><b>Without an installer, and packages for Linux</b></summary>
-
 The same programs without an installer: the `.zip` of Windows runs from any folder and touches nothing else. On Linux, the
 program alone installs for your user with `./TalisFiles-linux-x86_64 --setup` (no administrator rights) and is what the
 programs update from; the `.tar.gz` is the same with its icon and entry; the `.deb` and `.rpm` are system packages (Debian and Ubuntu, Fedora) and the AppImage
@@ -240,8 +238,6 @@ runs on any distribution. Every file is signed, like the installers.
 | **Talis Notes** | [.zip](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.2/TalisNotes-0.1.2-windows-portable.zip) | [TalisNotes-linux-x86_64](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.2/TalisNotes-linux-x86_64) | [.tar.gz](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.2/TalisNotes-0.1.2-linux-x86_64.tar.gz) | [.deb](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.2/talis-notes_0.1.2_amd64.deb) | [.rpm](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.2/talis-notes-0.1.2-1.x86_64.rpm) | [AppImage](https://github.com/juanigarciadev/talis/releases/download/notes-v0.1.2/TalisNotes-0.1.2-x86_64.AppImage) |
 | **Talis Shot** | [.zip](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.2/TalisShot-0.2.2-windows-portable.zip) | [TalisShot-linux-x86_64](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.2/TalisShot-linux-x86_64) | [.tar.gz](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.2/TalisShot-0.2.2-linux-x86_64.tar.gz) | [.deb](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.2/talis-shot_0.2.2_amd64.deb) | [.rpm](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.2/talis-shot-0.2.2-1.x86_64.rpm) | [AppImage](https://github.com/juanigarciadev/talis/releases/download/shot-v0.2.2/TalisShot-0.2.2-x86_64.AppImage) |
 | **Talis** | [.zip](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.1/Talis-0.3.1-windows-portable.zip) | [Talis-linux-x86_64](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.1/Talis-linux-x86_64) | [.tar.gz](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.1/Talis-0.3.1-linux-x86_64.tar.gz) | [.deb](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.1/talis_0.3.1_amd64.deb) | [.rpm](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.1/talis-0.3.1-1.x86_64.rpm) | [AppImage](https://github.com/juanigarciadev/talis/releases/download/hub-v0.3.1/Talis-0.3.1-x86_64.AppImage) |
-
-</details>
 
 ### Checking your installer
 
