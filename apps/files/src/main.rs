@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod clipboard;
 mod cloud;
 mod config;
 mod compare;
@@ -3227,6 +3228,9 @@ fn main() {
         // "Save as" of the other programs of the suite.
         Some("--save-as") => return ui::save_as(args.get(1).map(PathBuf::from).unwrap_or_default()),
         Some("--launcher") => return launcher::run(),
+        // The clipboard history: resident, and what its shortcut runs.
+        Some("--clipboard") => return clipboard::run(false),
+        Some("--clipboard-show") => return clipboard::show(),
         // For a shortcut set by hand in a desktop without the portal.
         #[cfg(not(windows))]
         Some("--toggle-launcher") => return if !tray::send("open") { launcher::run() },

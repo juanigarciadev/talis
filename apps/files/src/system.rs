@@ -296,6 +296,7 @@ pub fn update() -> io::Result<()> {
     fs::create_dir_all(&dir)?;
     let (was_launcher, was_background) = (options().launcher, background_on());
     stop_launcher(EXE);
+    crate::clipboard::quit();
     stop_idle();
     let old = dir.join("talis-files.old.exe");
     let swapped = source != target;
@@ -315,6 +316,10 @@ pub fn update() -> io::Result<()> {
         }
         if was_background {
             Command::new(&target).arg("--background").spawn()?;
+        }
+        // On by default, also for who updates.
+        if let Err(e) = crate::clipboard::sync() {
+            eprintln!("Clipboard history: {e}");
         }
         Ok(())
     })();
@@ -511,6 +516,7 @@ pub fn uninstall() -> io::Result<()> {
     // The key goes back to Start with the process gone; a later install does not take it again by itself.
     stop_launcher(EXE);
     let _ = set_windows_key(false);
+    let _ = crate::clipboard::stop();
     let _ = fs::remove_file(start_menu_link(APP)?);
     if let Some(index) = crate::index::cache_file() {
         let _ = fs::remove_file(index);

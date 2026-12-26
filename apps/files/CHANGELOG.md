@@ -1,5 +1,14 @@
 # Talis Files
 
+## 0.4.3
+
+### Features
+
+- Clipboard history, on by default: `Win+V` (`Super+V` on Linux) opens what was copied, texts and images, where the
+  mouse is; a click pastes it where you were writing. It has a search box, favorites, editing a text, its QR code and cleaning. The shortcut can be changed, or
+  the history turned off, in Settings. On Linux it needs `wl-clipboard` and a Wayland desktop that lets programs
+  follow the clipboard (KDE Plasma does); the shortcut is set by itself only on Plasma.
+
 ## 0.4.2
 
 ### Features

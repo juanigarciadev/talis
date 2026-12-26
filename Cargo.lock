@@ -5625,6 +5625,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
+
+[[package]]
 name = "quick-error"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7104,6 +7110,7 @@ dependencies = [
  "lucide-icons",
  "notify",
  "opener",
+ "qrcode",
  "raw-window-handle",
  "resvg 0.51.0",
  "serde",
@@ -7115,6 +7122,9 @@ dependencies = [
  "toml 0.8.23",
  "trash",
  "uuid",
+ "wayland-client",
+ "wayland-protocols-plasma",
+ "windows-sys 0.61.2",
  "zbus 5.19.0",
  "zip",
 ]

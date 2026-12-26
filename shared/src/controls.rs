@@ -104,6 +104,21 @@ pub fn toggle(id: impl Into<ElementId>, on: bool, label: impl Into<SharedString>
 /// A square with only a drawing, for what can be done to an item of a list.
 pub fn icon_button(id: impl Into<ElementId>, icon: Lucide, label: &'static str, destructive: bool, p: &Palette) -> Stateful<Div> {
     let (over, ink) = if destructive { (p.danger_fill, p.on_accent) } else { (p.hover, p.text) };
+    square(id, icon, label, over, ink)
+}
+
+/// `Shift+Insert` pastes in text fields too: the library only takes `Ctrl+V`, and the clipboard history of Talis Files
+/// pastes with it. After `gpui_component::init`.
+pub fn paste_with_shift_insert(cx: &mut App) {
+    cx.bind_keys([gpui::KeyBinding::new("shift-insert", gpui_component::input::Paste, Some("Input"))]);
+}
+
+/// An `icon_button` of something that is on: in the accent, also under the mouse.
+pub fn lit_button(id: impl Into<ElementId>, icon: Lucide, label: &'static str, p: &Palette) -> Stateful<Div> {
+    square(id, icon, label, p.hover, p.accent_text).text_color(rgb(p.accent_text))
+}
+
+fn square(id: impl Into<ElementId>, icon: Lucide, label: &'static str, over: u32, ink: u32) -> Stateful<Div> {
     theme::lucide(icon, 15.0)
         .id(id)
         .role(Role::Button)

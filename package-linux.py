@@ -23,7 +23,7 @@ APPS = {
     "hub": ("Talis", "Talis", "Installs and updates the Talis programs", "Utility;", ""),
 }
 DEPENDS = "libxkbcommon0, libxkbcommon-x11-0, libxcb1, libvulkan1, libfontconfig1, libwayland-client0"
-DEPENDS_APP = {"shot": ", wl-clipboard", "files": ", ffmpeg",
+DEPENDS_APP = {"shot": ", wl-clipboard", "files": ", ffmpeg, wl-clipboard",
                "replay": ", libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-pipewire, pipewire-bin, ffmpeg, wl-clipboard"}
 # What the .rpm asks for besides what every program needs.
 REQUIRES_APP = {"replay": ", gstreamer1, gstreamer1-plugins-base, gstreamer1-plugins-good, gstreamer1-plugins-bad-free, pipewire-gstreamer, pipewire-utils, /usr/bin/ffmpeg, wl-clipboard"}
@@ -132,7 +132,7 @@ License: MIT
 URL: https://github.com/juanigarciadev/talis
 AutoReqProv: no
 Requires: libxkbcommon, libxkbcommon-x11, libxcb, vulkan-loader, fontconfig, libwayland-client{REQUIRES_APP.get(app, "")}
-Recommends: {"wl-clipboard" if app == "shot" else "ffmpeg-free" if app == "files" else "libxkbcommon"}
+Recommends: {"wl-clipboard" if app == "shot" else "ffmpeg-free, wl-clipboard" if app == "files" else "libxkbcommon"}
 
 %description
 {summary}. Part of Talis, small and fast desktop programs written in Rust.

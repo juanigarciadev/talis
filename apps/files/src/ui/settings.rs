@@ -31,6 +31,8 @@ pub(super) enum List {
 pub(super) enum Target {
     Builtin(String),
     Command(String),
+    /// The global shortcut of the clipboard history.
+    Clipboard,
 }
 
 /// The drawings offered for a command or a submenu (Lucide names). Any other can be written in config.toml.
@@ -256,13 +258,35 @@ impl Explorer {
             let map = match target {
                 Target::Builtin(_) => &mut c.shortcuts,
                 Target::Command(_) => &mut c.command_shortcuts,
+                Target::Clipboard => return,
             };
-            let (Target::Builtin(id) | Target::Command(id)) = target;
+            let (Target::Builtin(id) | Target::Command(id)) = target else { return };
             match text {
                 Some(text) => map.insert(id.clone(), text),
                 None => map.remove(id),
             };
         });
+    }
+
+    /// Takes the combination pressed for the clipboard history, if it can be a global one.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn set_clipboard_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>, ctrl: bool, shift: bool, alt: bool, win: bool, key: &str) {
+        let mut text: String = [(ctrl, "Ctrl+"), (alt, "Alt+"), (shift, "Shift+"), (win, "Win+")].iter().filter(|m| m.0).map(|m| m.1).collect();
+        text.push_str(&key.to_uppercase());
+        if talis_shared::shortcut::keys(&text).is_none() {
+            let system = if cfg!(windows) { "Win" } else { "Super" };
+            self.app.dialog = Some(Dialog::Message(trf!("It has to be a letter or a number with Ctrl, Alt or {system}, or a function key.", "Tiene que ser una letra o un número con Ctrl, Alt o {system}, o una tecla de función.")));
+            cx.notify();
+            return;
+        }
+        self.edit_config(window, cx, |c| c.clipboard.shortcut = text);
+        self.apply_clipboard(cx);
+    }
+
+    /// Starts, stops or gives the new shortcut to the clipboard history, away from the window.
+    fn apply_clipboard(&mut self, cx: &mut Context<Self>) {
+        let now = *self.settings.windows.get_or_insert_with(system::options);
+        self.set_windows(cx, now, crate::clipboard::sync);
     }
 
     // ---- pieces ----
@@ -550,6 +574,13 @@ impl Explorer {
         let recent = self.toggle(window, "launcher-recent", offers, tr("Recent programs", "Programas recientes"), p, cx, move |this, window, cx| {
             this.edit_config(window, cx, |c| c.launcher.recent = !offers);
         });
+        let clipboard = self.app.config.clipboard.clone();
+        let history = self.toggle(window, "clipboard", clipboard.enabled, tr("Clipboard history", "Historial del portapapeles"), p, cx, move |this, window, cx| {
+            this.edit_config(window, cx, |c| c.clipboard.enabled = !clipboard.enabled);
+            this.apply_clipboard(cx);
+        });
+        let pressed = if cfg!(windows) { clipboard.shortcut.clone() } else { clipboard.shortcut.replace("Win", "Super") };
+        let shortcut_button = self.shortcut_button("clipboard-shortcut", Target::Clipboard, pressed, p, cx);
         Some(
             self.card(system_name(), "", p)
                 .child(self.setting_row(tr("Default file explorer", "Explorador predeterminado"), if cfg!(windows) { tr("Folders and Win+E open Talis Files.", "Las carpetas y Win+E abren Talis Files.") } else { tr("Folders open in Talis Files.", "Las carpetas abren en Talis Files.") }, default, p))
@@ -561,7 +592,9 @@ impl Explorer {
                         .child(self.setting_row(tr("Recent programs", "Programas recientes"), tr("Shows the last ones opened before you type.", "Muestra los últimos abiertos antes de escribir."), recent, p))
                         
                         .when(true, |card| card.child(self.setting_row(tr("Icon in the tray", "Ícono en la bandeja"), tr("Click it to open the launcher.", "Haz clic para abrir el launcher."), icon, p)))
-                }),
+                })
+                .child(self.setting_row(tr("Clipboard history", "Historial del portapapeles"), tr("Keeps what you copy, to find it again. Passwords marked as such are left out. It stays running.", "Guarda lo que se copia, para volver a encontrarlo. Las contraseñas marcadas como tales no se guardan. Queda en ejecución."), history, p))
+                .when(clipboard.enabled, |card| card.child(self.setting_row(tr("History shortcut", "Atajo del historial"), tr("Click it and then the new combination (Esc cancels).", "Pulsa el atajo y luego la combinación nueva (Esc cancela)."), shortcut_button, p))),
         )
     }
 

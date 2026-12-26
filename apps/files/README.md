@@ -150,6 +150,19 @@ installed `git`, shows in list view, and a repository without changes shows noth
 - It stays in the background and starts with the session (`--launcher`). It is enabled when installing and can
   be changed in Settings.
 
+### Clipboard history (`Win+V`, `Super+V` on Linux)
+
+What you copy, texts and images, listed where the mouse is. Type to search; `Enter` or a click pastes the chosen one
+where you were writing (and leaves it copied). On the chosen row: open a link, show a text as a QR code, edit it, delete it or
+make it a favorite. The broom removes everything but the favorites; `Shift+Delete` removes one.
+
+- It is on by default and keeps the last 100, plus the favorites, only on your computer. What password managers mark
+  as secret is not kept. Turn it off, or change the shortcut, in Settings.
+- On Linux it needs `wl-clipboard` and a Wayland desktop with data control (KDE Plasma, Sway, Hyprland). On Plasma it
+  takes `Super+V` from Klipper and gives it back when turned off. Pasting by itself needs Plasma too: elsewhere the
+  choice is only copied; elsewhere, bind `talis-files --clipboard-show` to a
+  key.
+
 ### Split view (`Ctrl+Shift+S`)
 - Two panes, each with its folder, tabs, selection and sort order. The one with the colored line is active: the
   address bar, the search box and the shortcuts act on it.

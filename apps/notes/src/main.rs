@@ -707,6 +707,7 @@ fn main() {
     let _ = theme::load_look();
     gpui_platform::application().with_assets(gpui_kit_assets::Assets).run(|cx: &mut App| {
         gpui_component::init(cx);
+        talis_shared::controls::paste_with_shift_insert(cx);
         theme::load_fonts(cx);
         talis_shared::memory::give_back_when_minimized();
         let options = WindowOptions {

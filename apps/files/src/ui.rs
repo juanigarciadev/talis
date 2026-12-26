@@ -479,6 +479,7 @@ fn open_explorer(cx: &mut Gpui) {
 pub fn run(background: bool) {
     gpui_platform::application().with_assets(gpui_kit_assets::Assets).with_quit_mode(gpui::QuitMode::Explicit).run(move |cx: &mut Gpui| {
         gpui_component::init(cx);
+        talis_shared::controls::paste_with_shift_insert(cx);
         theme::load_fonts(cx);
         talis_shared::memory::give_back_when_minimized();
         if !background {
@@ -1560,7 +1561,14 @@ impl Explorer {
         // On the Settings screen, the next key sets the shortcut being recorded.
         if let Some(target) = self.settings.recording.take() {
             cx.stop_propagation();
-            if key != "escape" {
+            if target == settings::Target::Clipboard {
+                // A modifier alone is not a shortcut yet: it keeps waiting.
+                match key {
+                    "escape" => {}
+                    "shift" | "control" | "alt" | "platform" | "function" => self.settings.recording = Some(target),
+                    _ => self.set_clipboard_shortcut(window, cx, ctrl, shift, alt, mods.platform, key),
+                }
+            } else if key != "escape" {
                 self.set_shortcut(window, cx, &target, Some(settings::shortcut_text(ctrl, shift, alt, key)));
             }
             cx.notify();
