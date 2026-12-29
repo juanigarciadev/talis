@@ -78,12 +78,13 @@ pub struct WithMenu<E> {
     id: ElementId,
     build: Rc<Build>,
     occlude: bool,
+    while_open: Option<Box<dyn FnOnce(E) -> E>>,
 }
 
 pub trait AnimatedMenu: InteractiveElement + ParentElement + IntoElement + Sized + 'static {
     /// `id` tells this menu apart from the others around it.
     fn animated_menu(self, id: impl Into<ElementId>, build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static) -> WithMenu<Self> {
-        WithMenu { element: self, id: id.into(), build: Rc::new(build), occlude: false }
+        WithMenu { element: self, id: id.into(), build: Rc::new(build), occlude: false, while_open: None }
     }
 }
 
@@ -93,6 +94,12 @@ impl<E> WithMenu<E> {
     /// The click that closes the menu does nothing else.
     pub fn occlude(mut self) -> Self {
         self.occlude = true;
+        self
+    }
+
+    /// How the element looks while its menu is open, to tell which one the menu is about.
+    pub fn while_open(mut self, style: impl FnOnce(E) -> E + 'static) -> Self {
+        self.while_open = Some(Box::new(style));
         self
     }
 }
@@ -119,7 +126,11 @@ impl<E: InteractiveElement + ParentElement + IntoElement + 'static> RenderOnce f
             deferred(anchored().position(Point::default()).child(blocker)).with_priority(1)
         });
         let build = self.build;
-        self.element
+        let element = match self.while_open {
+            Some(style) if open => style(self.element),
+            _ => self.element,
+        };
+        element
             .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
                 if TAKEN.replace(true) {
                     return;

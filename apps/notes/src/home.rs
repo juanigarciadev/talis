@@ -2,20 +2,42 @@
 
 use std::{path::PathBuf, time::SystemTime};
 
-use gpui::{AnyElement, Context, Div, FontWeight, Role, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Div, FontWeight, MouseButton, Role, Stateful, WeakEntity, Window, div, prelude::*, px, rgb};
+use gpui_component::menu::PopupMenuItem;
 use lucide_icons::Icon as Lucide;
 use talis_shared::{
     controls::{self, icon_button},
     i18n::{tr, trf},
+    menu::AnimatedMenu as _,
     modal::pill,
     theme::{self, Palette, lucide},
 };
 
 use crate::{
     Notes,
-    motion,
+    motion, reveal,
     store::{self, Note},
 };
+
+/// A row of the right click menu of a note.
+fn entry(view: &WeakEntity<Notes>, icon: Lucide, label: &'static str, color: Option<u32>, run: impl Fn(&mut Notes, &mut Window, &mut Context<Notes>) + 'static) -> PopupMenuItem {
+    let view = view.clone();
+    PopupMenuItem::element(move |_, _| {
+        div()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(28.0))
+            .pr(px(6.0))
+            .gap(px(12.0))
+            .when_some(color, |d, c| d.text_color(rgb(c)))
+            .child(lucide(icon, 15.0))
+            .child(label)
+    })
+    .on_click(move |_, window, cx| {
+        let _ = view.update(cx, |this, cx| run(this, window, cx));
+    })
+}
 
 fn ago(changed: SystemTime) -> String {
     let minutes = changed.elapsed().unwrap_or_default().as_secs() / 60;
@@ -58,13 +80,28 @@ impl Notes {
     #[allow(clippy::too_many_arguments)]
     fn note_row(&self, index: usize, note: &Note, pinned: bool, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let row = self.row_of(index, note, pinned, p, cx).overflow_hidden().flex_none();
+        let (view, path, danger, hover) = (cx.entity().downgrade(), note.path.clone(), p.danger, p.field);
+        let menu = move |menu: gpui_component::menu::PopupMenu, _: &mut Window, _: &mut Context<gpui_component::menu::PopupMenu>| {
+            let (renamed, shown, pinning, doomed) = (path.clone(), path.clone(), path.clone(), path.clone());
+            let (pin, pin_label) = if pinned { (Lucide::PinOff, tr("Unpin", "Desfijar")) } else { (Lucide::Pin, tr("Pin", "Fijar")) };
+            menu.min_w(px(210.0))
+                .item(entry(&view, Lucide::FolderSearch, tr("Show in folder", "Mostrar en la carpeta"), None, move |_, _, _| reveal::show(&shown)))
+                .item(entry(&view, pin, pin_label, None, move |this, _, cx| {
+                    this.state.toggle_pin(&pinning);
+                    this.state.save();
+                    cx.notify();
+                }))
+                .item(entry(&view, Lucide::Pencil, tr("Rename", "Renombrar"), None, move |this, window, cx| this.start_rename(renamed.clone(), window, cx)))
+                .item(entry(&view, Lucide::Trash2, tr("Delete", "Eliminar"), Some(danger), move |this, _, cx| this.ask(doomed.clone(), cx)))
+        };
+        let menu_id = gpui::SharedString::from(format!("note-menu {}", note.path.display()));
         if let Some((_, since)) = self.leaving.as_ref().filter(|l| l.0 == note.path) {
             let left = 1.0 - motion::ease(motion::along(*since, motion::ITEM, window));
             return row.h(px(46.0 * left)).opacity(left).into_any_element();
         }
         // Pinning moves it to the other list, where it grows in.
         let id = gpui::SharedString::from(format!("{pinned}{}", note.path.display()));
-        motion::enter(row, id, motion::ITEM, |d, t| d.h(px(46.0 * t)).opacity(t))
+        motion::enter(div().flex_none().overflow_hidden().child(row.animated_menu(menu_id, menu).while_open(move |row| row.bg(rgb(hover)))), id, motion::ITEM, |d, t| d.h(px(46.0 * t)).opacity(t))
     }
 
     fn row_of(&self, index: usize, note: &Note, pinned: bool, p: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -88,7 +125,11 @@ impl Notes {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().child(store::name(&note.path)))
+                    .map(|d| match self.renaming.as_ref() == Some(&note.path) {
+                        // Pressing in the field does not open the note.
+                        true => d.child(div().rounded(px(theme::round(6.0))).bg(rgb(p.surface)).child(controls::field(&self.new_name)).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())),
+                        false => d.child(div().truncate().child(store::name(&note.path))),
+                    })
                     .child(div().text_size(px(12.0)).text_color(rgb(p.dim)).child(format!("{kind}, {}", ago(note.changed)))),
             )
             .child(

@@ -261,7 +261,7 @@ impl Notes {
         cx.notify();
     }
 
-    fn set(&mut self, i: usize, text: &str, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set(&mut self, i: usize, text: &str, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.active = Some(self.blocks[i].input.entity_id());
         self.blocks[i].input.update(cx, |input, cx| {
             input.set_value(text.to_string(), window, cx);
