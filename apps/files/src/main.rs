@@ -25,6 +25,8 @@ mod recent;
 #[path = "recent_linux.rs"]
 mod recent;
 mod recycle;
+#[cfg(windows)]
+mod reveal;
 mod screens;
 #[cfg(windows)]
 mod shellmenu;
@@ -599,6 +601,8 @@ enum Action {
     /// Put what is selected in the recycle bin back.
     Restore,
     EmptyTrash,
+    /// From the sidebar, wherever one is: the bin is listed first.
+    EmptyWholeTrash,
     NewVault,
     /// Forget the password of the vault that holds the current folder.
     LockVault,
@@ -703,7 +707,12 @@ struct App {
     /// The two folders being compared and, when the thread is done, what differs.
     comparing: Option<(PathBuf, PathBuf, mpsc::Receiver<Option<compare::Difference>>)>,
     /// What to select when the list being loaded arrives.
-    reveal: Option<PathBuf>,
+    reveal: Vec<PathBuf>,
+    /// A folder that another program opened, to be told to Windows so that it can say what to select in it.
+    #[cfg(windows)]
+    offer: Option<PathBuf>,
+    /// The recycle bin being listed to empty it from the sidebar.
+    emptying: Option<mpsc::Receiver<std::io::Result<Vec<PathBuf>>>>,
     /// Another launch asked this window to come to the front.
     front: bool,
     /// User settings (`config.toml`); reloaded by itself when the file changes.
@@ -1110,7 +1119,10 @@ impl App {
             usage: None,
             dupes: Default::default(),
             comparing: None,
-            reveal: None,
+            reveal: Vec::new(),
+            #[cfg(windows)]
+            offer: None,
+            emptying: None,
             front: false,
             config_stamp: config_stamp(),
             config_watch: None,
@@ -1505,7 +1517,11 @@ impl App {
         };
         // A file: its folder, with it selected.
         if path.is_file() && let Some(folder) = path.parent().map(Path::to_owned) {
-            self.reveal = Some(std::mem::replace(&mut path, folder));
+            self.reveal = vec![std::mem::replace(&mut path, folder)];
+        }
+        #[cfg(windows)]
+        if !solo && self.reveal.is_empty() && !is_virtual(&path) {
+            self.offer = Some(path.clone());
         }
         if solo {
             (self.tabs, self.solo) = (Vec::new(), true);
@@ -1614,8 +1630,34 @@ impl App {
                 self.tabs.push(Tab { history: vec![path], pos: 0 });
                 self.current = self.tabs.len() - 1;
                 self.reset_view();
-                self.reveal = file;
+                #[cfg(windows)]
+                if file.is_none() {
+                    self.offer = Some(self.dir());
+                }
+                self.reveal = file.into_iter().collect();
             }
+        }
+    }
+
+    /// What Windows asks to select, on behalf of the program that opened the folder.
+    #[cfg(windows)]
+    fn receive_asked(&mut self) {
+        /// `SVSI_DESELECTOTHERS`
+        const ONLY_THIS: u32 = 4;
+        for (path, flags) in reveal::take() {
+            let Some(folder) = path.parent().map(Path::to_owned) else { continue };
+            if self.dir() != folder {
+                self.tabs.push(Tab { history: vec![folder], pos: 0 });
+                self.current = self.tabs.len() - 1;
+                self.reset_view();
+            }
+            if flags & ONLY_THIS != 0 {
+                self.selected.clear();
+                self.reveal.clear();
+            }
+            self.reveal.push(path);
+            self.front = true;
+            self.load();
         }
     }
 
@@ -1726,7 +1768,7 @@ impl App {
             self.changed = Instant::now();
             self.scroll_to = Some(0);
         }
-        if let Some(path) = self.reveal.take() {
+        for path in std::mem::take(&mut self.reveal) {
             if let Some(row) = self.visible().iter().position(|&i| self.entries[i].path == path) {
                 (self.anchor, self.cursor, self.scroll_to) = (row, row, Some(row));
                 self.selected.insert(path);
@@ -2335,7 +2377,7 @@ impl App {
             Action::Reveal(path) => {
                 if let Some(parent) = path.parent() {
                     self.navigate(parent.to_path_buf());
-                    self.reveal = Some(path);
+                    self.reveal = vec![path];
                 }
             }
             Action::ShowTag(color) => self.show_list(extras::Shown::Tag(color)),
@@ -2751,6 +2793,19 @@ impl App {
                     self.dialog = Some(Dialog::Purge(all));
                 }
             }
+            Action::EmptyWholeTrash => {
+                let (tx, rx) = mpsc::channel();
+                self.emptying = Some(rx);
+                let (bin, wake) = (self.trash.clone(), self.wake.clone());
+                std::thread::spawn(move || {
+                    let listed = recycle::list().map(|(entries, items)| {
+                        *bin.lock().unwrap() = items;
+                        entries.into_iter().map(|e| e.path).collect()
+                    });
+                    let _ = tx.send(listed);
+                    wake.ping();
+                });
+            }
             Action::NewFolder => {
                 let free = ops::free_name(&self.dir(), tr("New folder", "Nueva carpeta"), true);
                 self.dialog = Some(Dialog::NewFolder(title(&free)));
@@ -2946,6 +3001,16 @@ impl App {
     fn poll(&mut self) {
         self.reload_config_if_changed();
         self.receive_opened();
+        #[cfg(windows)]
+        self.receive_asked();
+        if let Some(listed) = self.emptying.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.emptying = None;
+            self.dialog = Some(match listed {
+                Ok(all) if all.is_empty() => Dialog::Message(tr("The recycle bin is empty.", "La papelera está vacía.").to_owned()),
+                Ok(all) => Dialog::Purge(all),
+                Err(e) => Dialog::Message(trf!("Cannot open the folder: {e}", "No se puede abrir la carpeta: {e}")),
+            });
+        }
         self.receive_binned();
         self.receive_launched();
         self.receive_compared();

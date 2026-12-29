@@ -1,5 +1,13 @@
 # Talis Files
 
+## 0.4.3
+
+### Features
+
+- On Windows, with the default explorer on, "Show in folder" of browsers and other programs selects the file, not
+  only opens its folder.
+- "Empty recycle bin" with the right button on the recycle bin of the sidebar.
+
 ## 0.4.2
 
 ### Features

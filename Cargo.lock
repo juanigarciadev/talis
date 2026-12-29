@@ -7115,6 +7115,8 @@ dependencies = [
  "toml 0.8.23",
  "trash",
  "uuid",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
  "zbus 5.19.0",
  "zip",
 ]
