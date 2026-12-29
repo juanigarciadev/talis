@@ -165,6 +165,48 @@ pub fn start(file: &Path) {
     }
 }
 
+/// The desktops whose wallpaper can be set from here.
+pub fn sets_wallpaper() -> bool {
+    desktops().iter().any(|d| d == "KDE" || d == "GNOME")
+}
+
+/// A path as a `file://` address, as GNOME keeps it.
+fn file_uri(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut uri = "file://".to_owned();
+    for &byte in path.as_os_str().as_bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => uri.push(byte as char),
+            _ => uri.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    uri
+}
+
+/// Puts the picture behind the desktop, on every screen. It waits for the program that does it.
+pub fn set_wallpaper(picture: &Path) -> std::io::Result<()> {
+    let run = |mut command: Command| {
+        let out = command.stdin(Stdio::null()).output()?;
+        match out.status.success() {
+            true => Ok(()),
+            false => Err(std::io::Error::other(String::from_utf8_lossy(&out.stderr).trim().to_owned())),
+        }
+    };
+    if desktops().iter().any(|d| d == "KDE") {
+        let mut command = Command::new("plasma-apply-wallpaperimage");
+        command.arg(picture);
+        return run(command);
+    }
+    let uri = file_uri(picture);
+    // The dark style of GNOME keeps a picture of its own.
+    for key in ["picture-uri", "picture-uri-dark"] {
+        let mut command = Command::new("gsettings");
+        command.args(["set", "org.gnome.desktop.background", key, &uri]);
+        run(command)?;
+    }
+    Ok(())
+}
+
 /// Starts it as the administrator (`pkexec` asks for the password).
 pub fn start_as_admin(program: &Path) {
     let _ = Command::new("pkexec").arg(program).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
