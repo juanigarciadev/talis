@@ -227,6 +227,21 @@ impl Default for LauncherConfig {
     }
 }
 
+/// The clipboard history.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ClipboardConfig {
+    pub enabled: bool,
+    /// As `talis_shared::shortcut` writes it: `Win+V`, `Ctrl+Alt+V`, `F9`.
+    pub shortcut: String,
+}
+
+impl Default for ClipboardConfig {
+    fn default() -> Self {
+        ClipboardConfig { enabled: true, shortcut: "Win+V".into() }
+    }
+}
+
 /// A custom submenu: holds entries like a menu's (and may hold others).
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
@@ -305,6 +320,7 @@ pub struct Config {
     pub toolbar: Toolbar,
     pub layout: Layout,
     pub launcher: LauncherConfig,
+    pub clipboard: ClipboardConfig,
     /// Shortcuts that change the built-in ones: `copy = "ctrl+c"`. Several separated by comma; empty removes it.
     pub shortcuts: BTreeMap<String, String>,
     /// Shortcuts of custom commands, by their `id`.

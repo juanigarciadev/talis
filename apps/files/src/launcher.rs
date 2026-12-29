@@ -1329,6 +1329,7 @@ pub fn run() {
     }
     gpui_platform::application().with_assets(gpui_kit_assets::Assets).with_quit_mode(QuitMode::Explicit).run(move |cx: &mut App| {
         gpui_component::init(cx);
+        talis_shared::controls::paste_with_shift_insert(cx);
         theme::load_fonts(cx);
         let (pressed, mut presses) = unbounded();
         let (wake, mut woken) = unbounded();

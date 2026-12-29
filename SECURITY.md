@@ -40,6 +40,11 @@ Talis (the portable hub):
 
 Talis Files:
 
+- The clipboard history, on unless you turn it off, keeps a process running that notes what you copy and saves it,
+  unencrypted, in the program's settings folder (on Linux readable only by you). What password managers mark as secret
+  is left out; anything else, passwords copied by hand included, is kept until you delete it. Uninstalling deletes it.
+  On Windows it installs a low-level keyboard hook to catch its shortcut.
+  Choosing an item presses the paste keys for you (on Plasma, through `org_kde_kwin_fake_input`).
 - Writes only to your part of the registry (`HKCU`): the "Open in Talis Files" entries, being the default for
   folders and `Win+E`, starting the launcher with Windows and the *Installed apps* entry.
 - With the Windows key option on (off by default), installs a low-level keyboard hook to catch that key.

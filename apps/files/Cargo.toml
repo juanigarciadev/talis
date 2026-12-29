@@ -18,6 +18,8 @@ jiff = "1.1.1"
 lucide-icons.workspace = true
 notify = "9.0.0"
 opener = "0.9.0"
+# The QR code of anything copied: the shared one only holds an address.
+qrcode = { version = "0.14", default-features = false }
 raw-window-handle = "0.6"
 resvg = "0.51.0"
 serde = { version = "1", features = ["derive"] }
@@ -32,14 +34,19 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 clipboard-win = { version = "5", features = ["std"] }
+# The clipboard history: its shortcut, the pointer and the screen it is on.
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# Pasting from the clipboard history: the keys, through Plasma's protocol for that.
+wayland-client = "0.31"
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 # What Wayland names a monitor, as the id GPUI gives it.
 uuid = { version = "1", default-features = false, features = ["v5"] }
 # The portal that gives a program a global shortcut; its connection to D-Bus is already in the window system's.
 # The icon next to the clock (StatusNotifierItem), served on the same D-Bus connection ashpd uses.
-zbus = { version = "5", default-features = false, features = ["async-io"] }
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts", "open_uri"] }
 
 [dev-dependencies]

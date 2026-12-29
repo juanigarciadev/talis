@@ -308,6 +308,8 @@ pub fn update() -> io::Result<()> {
     let another_runs = UnixStream::connect(socket()).is_ok();
     let old = dir.join("talis-files.old");
     let swapped = source != target;
+    // The resident clipboard history is the earlier version: it leaves and the new one starts.
+    crate::clipboard::quit();
     let done = (|| {
         if swapped {
             replace_exe(&source, &target, &old)?;
@@ -323,6 +325,10 @@ pub fn update() -> io::Result<()> {
                 command.arg("--background");
                 command
             })?;
+        }
+        // On by default, also for who updates. Failing to take its key does not undo the update.
+        if let Err(e) = crate::clipboard::sync() {
+            eprintln!("Clipboard history: {e}");
         }
         Ok(())
     })();
@@ -615,6 +621,7 @@ pub fn uninstall() -> io::Result<()> {
     let _ = set_background(false);
     let _ = set_windows_key(false);
     let _ = set_launcher(false);
+    let _ = crate::clipboard::stop();
     let _ = fs::remove_file(data_home()?.join("applications").join(DESKTOP));
     remove_icon(APP);
     if let Ok(link) = command_link(APP)

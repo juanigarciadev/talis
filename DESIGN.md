@@ -56,6 +56,10 @@ The preview panel (right, 300 wide by default), the tray (strip above the status
 **Sidebar sections** fold with a click on their title (a chevron shows on hover, or always when folded); "Favorites"
 has a three-dots menu to choose what it lists.
 
+**Clipboard history** (`clipboard/view.rs`): a `chrome` panel 460 × 540 with its top left corner at the pointer (the
+other side where it does not fit). Rows of text are 58 high, of an image 106; the chosen one is `selected` with an
+`accent_text` border and shows its actions. It enters and changes view in 180 ms; a row slides out in 200 ms.
+
 **Acrylic** (Settings, only Talis Files) lets what is behind the window show through all of it, at three strengths:
 bars 0xBF, fields, tabs and selection 0x99, the card with the files 0x59.
 
