@@ -14,6 +14,7 @@ mod install;
 mod marks;
 mod md;
 mod motion;
+mod reveal;
 #[cfg(not(windows))]
 mod single;
 mod store;
@@ -83,6 +84,9 @@ struct Notes {
     pressed: Option<usize>,
     search: Entity<InputState>,
     name: Entity<InputState>,
+    /// The note of the first screen whose name is being written, and its field.
+    renaming: Option<PathBuf>,
+    new_name: Entity<InputState>,
     asking: Option<Asking>,
     message: Option<String>,
     /// The line being written, which the bar acts on.
@@ -111,9 +115,15 @@ impl Notes {
     fn new(dark: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search notes", "Buscar notas")));
         let name = cx.new(|cx| InputState::new(window, cx));
+        let new_name = cx.new(|cx| InputState::new(window, cx));
         let find = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search notes", "Buscar notas")));
         let own = cx.new(|cx| ColorPicker::new(window, cx));
         let events = vec![
+            cx.subscribe_in(&new_name, window, |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    this.finish_rename(window, cx);
+                }
+            }),
             cx.subscribe_in(&own, window, |this, _, Picked(color), window, cx| this.paint(Some(*color), window, cx)),
             cx.subscribe_in(&find, window, |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
@@ -136,6 +146,8 @@ impl Notes {
             pressed: None,
             search,
             name,
+            renaming: None,
+            new_name,
             asking: None,
             message: None,
             active: None,
@@ -357,17 +369,7 @@ impl Notes {
     /// Takes the name written over the note to its file.
     fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = &mut self.doc else { return };
-        if let Some(to) = store::rename(&doc.path, &self.name.read(cx).value()) {
-            // The links to it follow.
-            for other in format::linking(&self.state, &doc.path) {
-                if let Ok(read) = store::read(&other)
-                    && let Some(text) = marks::relink(&read.text, &store::name(&doc.path), &store::name(&to))
-                {
-                    let _ = store::write(&other, &store::encode(&text, read.crlf, read.bom));
-                }
-            }
-            self.state.moved(&doc.path, Some(&to));
-            self.state.save();
+        if let Some(to) = rename_note(&mut self.state, &doc.path, &self.name.read(cx).value()) {
             doc.path = to;
         }
         // A name that could not be used goes back to the one it has.
@@ -375,6 +377,41 @@ impl Notes {
         if self.name.read(cx).value() != current {
             self.name.update(cx, |input, cx| input.set_value(current, window, cx));
         }
+        cx.notify();
+    }
+
+    /// The name of a note of the first screen turns into a field.
+    fn start_rename(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let current = store::name(&path);
+        self.renaming = Some(path);
+        self.new_name.update(cx, |input, cx| {
+            input.set_value(current, window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn finish_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.renaming.take() else { return };
+        rename_note(&mut self.state, &path, &self.new_name.read(cx).value());
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// A press under the last line goes on writing there.
+    fn write_at_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(plain) = self.doc.as_ref().map(|d| d.plain) else { return };
+        let Some(last) = self.blocks.last() else { return };
+        let text = last.input.read(cx).value().to_string();
+        // After a table or a picture there is no line to go to: one is made.
+        if !plain && (last.kind == Kind::Table || md::picture(&text).is_some()) {
+            let line = self.block(Kind::Text, "", false, window, cx);
+            self.blocks.push(line);
+        }
+        let i = self.blocks.len() - 1;
+        let text = self.blocks[i].input.read(cx).value().to_string();
+        (self.chosen, self.menu) = (None, None);
+        self.set(i, &text, text.len(), window, cx);
         cx.notify();
     }
 
@@ -511,6 +548,11 @@ impl Notes {
                                 cx.notify();
                             })),
                     )
+                    .child(icon_button("reveal", Lucide::FolderSearch, tr("Show in folder", "Mostrar en la carpeta"), false, &p).on_click(cx.listener(|this, _, _, _| {
+                        if let Some(doc) = &this.doc {
+                            reveal::show(&doc.path);
+                        }
+                    })))
                     .child(icon_button("local-graph", Lucide::Waypoints, tr("Graph of this note", "Grafo de esta nota"), false, &p).on_click(cx.listener(|this, _, _, cx| {
                         let around = this.doc.as_ref().map(|d| d.path.clone());
                         this.show_graph(around, cx);
@@ -561,8 +603,15 @@ impl Render for Notes {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
                     .py(px(24.0))
-                    .child(div().w_full().pl(px(36.0)).pr(px(4.0)).font_family(self.font()).children(rows).children(linked));
+                    .child(div().flex_none().w_full().pl(px(36.0)).pr(px(4.0)).font_family(self.font()).children(rows).children(linked))
+                    // The rest of the page, which is also for writing.
+                    .child(div().flex_grow(1.0).flex_shrink_0().min_h(px(80.0)).cursor_text().on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                        window.prevent_default();
+                        this.write_at_end(window, cx);
+                    })));
                 div().flex_1().min_h_0().flex().flex_col().children(bar).children(message).child(note).into_any_element()
             }
         };
@@ -598,7 +647,13 @@ impl Render for Notes {
                     this.travel(false, window, cx);
                 }
             }))
-            .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                // The name stays as it was.
+                if this.renaming.take().is_some() {
+                    window.focus(&this.focus, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                }
                 if this.picker.is_some() {
                     this.close_picker(cx);
                     cx.stop_propagation();
@@ -612,6 +667,21 @@ impl Render for Notes {
             .children(menu);
         root
     }
+}
+
+/// Gives a note the wanted name, and what points at it follows. `None` if it keeps the one it has.
+fn rename_note(state: &mut store::State, path: &std::path::Path, wanted: &str) -> Option<PathBuf> {
+    let to = store::rename(path, wanted)?;
+    for other in format::linking(state, path) {
+        if let Ok(read) = store::read(&other)
+            && let Some(text) = marks::relink(&read.text, &store::name(path), &store::name(&to))
+        {
+            let _ = store::write(&other, &store::encode(&text, read.crlf, read.bom));
+        }
+    }
+    state.moved(path, Some(&to));
+    state.save();
+    Some(to)
 }
 
 /// The file given on the command line, as when a note is double clicked.

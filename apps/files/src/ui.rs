@@ -369,6 +369,9 @@ struct Explorer {
     flipped: bool,
     /// The sidebar favorite whose context menu is open: painted as hovered meanwhile.
     sidebar_menu: Option<PathBuf>,
+    /// How Windows knows which folder this window was asked to show.
+    #[cfg(windows)]
+    shell_window: Option<crate::reveal::ShellWindow>,
     /// The same for the "This PC" cards (apart, so the sidebar is not highlighted too).
     card_menu: Option<PathBuf>,
     /// The filter list drawn, since when and whether it is leaving.
@@ -1240,6 +1243,8 @@ impl Explorer {
             flipped: false,
             me: cx.weak_entity(),
             sidebar_menu: None,
+            #[cfg(windows)]
+            shell_window: None,
             card_menu: None,
             filter_shown: None,
             tab_born: None,
@@ -3005,9 +3010,11 @@ impl Explorer {
                 false => row.into_any_element(),
             };
             let drive = !is_virtual(&open_path) && open_path.parent().is_none();
+            let bin = is_trash(&open_path);
+            let danger = p.danger;
             let rows = if pinned { &mut favorite_rows } else { &mut drive_rows };
             tall[usize::from(!pinned)] += if used.is_some() && !collapsed { 40.0 } else { row_height } + 1.0;
-            rows.push(match drive || pinned {
+            rows.push(match drive || pinned || bin {
                 // Noted before the library opens the menu (its handler goes after this one).
                 true => div()
                     .id(("menu-place", i))
@@ -3025,6 +3032,7 @@ impl Explorer {
                     .child(row)
                     .animated_menu(menu_key, move |menu, window, cx| match drive {
                         true => drive_menu(menu, &view, &menu_path, window, cx),
+                        false if bin => menu.min_w(px(210.0)).item(menu_item_colored(&view, Lucide::Trash2, tr("Empty recycle bin", "Vaciar papelera"), "", Action::EmptyWholeTrash, Some(danger))),
                         false => menu.min_w(px(210.0)).item(menu_item(&view, Lucide::PinOff, tr("Remove from favorites", "Quitar de favoritos"), "", Action::Unpin(menu_path.clone()))),
                     })
                     .into_any_element(),
@@ -4767,6 +4775,21 @@ fn media(film: &Film, width: f32, video_h: f32, p: &Palette, window: &mut Window
 
 impl Render for Explorer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(windows)]
+        if let Some(folder) = self.app.offer.take()
+            && let Ok(RawWindowHandle::Win32(handle)) = HasWindowHandle::window_handle(window).map(|h| h.as_raw())
+        {
+            let (hwnd, wake) = (handle.hwnd.get(), self.app.wake.clone());
+            // Outside the repaint: registering talks to Explorer, which may call back at once.
+            cx.spawn(async move |this, cx| {
+                // The one before goes first.
+                if this.update(cx, |this, _| this.shell_window = None).is_ok() {
+                    let offered = crate::reveal::offer(&folder, hwnd, move || wake.ping());
+                    let _ = this.update(cx, |this, _| this.shell_window = offered.ok());
+                }
+            })
+            .detach();
+        }
         if let Some(id) = self.app.shell_invoke.take() {
             // Each command belongs to the menu of its range: that of a file or the background "New".
             let owner = if id >= shellmenu::NEW_FIRST {

@@ -1,5 +1,16 @@
 # Talis Notes
 
+## 0.1.3
+
+### Features
+
+- "Show in folder" on the open note, to send or move its file.
+- A right click on a note of the first screen shows it in its folder, pins it, renames it or deletes it.
+
+### Fixes
+
+- A press anywhere under the last line goes on writing there.
+
 ## 0.1.2
 
 ### Features

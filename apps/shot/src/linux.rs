@@ -18,8 +18,8 @@ use std::{
 
 use futures::{StreamExt as _, channel::mpsc::unbounded};
 use gpui::{
-    AnyWindowHandle, CursorStyle, App, Bounds, Context, Entity, FocusHandle, Focusable, Hsla, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
-    PlatformDisplay, QuitMode, Render, RenderImage, ScrollDelta, ScrollEvent, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, fill, img,
+    AnyWindowHandle, CursorStyle, App, Bounds, Context, Entity, FocusHandle, Focusable, Hsla, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PathStyle,
+    PlatformDisplay, QuitMode, Render, RenderImage, ScrollDelta, ScrollEvent, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, LineCap, LineJoin, StrokeOptions, canvas, div, fill, img,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions}, point, prelude::*, px, rgb, rgba, size,
 };
 use image::{RgbaImage, imageops};
@@ -1018,13 +1018,19 @@ fn paint_mark(mark: &Mark, preview: bool, origin: gpui::Point<gpui::Pixels>, win
     let at = |p: &Point| origin + point(px(p.x as f32), px(p.y as f32));
     let ink: Hsla = rgb(shape.color).into();
     let thick = px(stroke_width(shape.tool, shape.width) as f32);
-    let stroke = |points: &[gpui::Point<gpui::Pixels>], color: Hsla, window: &mut Window| {
-        let mut path = PathBuilder::stroke(thick);
+    // Round ends and corners, as in the picture that is saved.
+    let round = PathStyle::Stroke(StrokeOptions { line_width: f32::from(thick), line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() });
+    // A closed outline has to say so: ending where it began leaves a notch at that point.
+    let stroke = |points: &[gpui::Point<gpui::Pixels>], closed: bool, color: Hsla, window: &mut Window| {
+        let mut path = PathBuilder::stroke(thick).with_style(round);
         if let Some((first, rest)) = points.split_first() {
             path.move_to(*first);
             for p in rest {
                 path.line_to(*p);
             }
+        }
+        if closed {
+            path.close();
         }
         if let Ok(path) = path.build() {
             window.paint_path(path, color);
@@ -1032,12 +1038,12 @@ fn paint_mark(mark: &Mark, preview: bool, origin: gpui::Point<gpui::Pixels>, win
     };
     let corners = mark.corners();
     match mark.pick {
-        Pick::Pencil => stroke(&shape.points.iter().map(at).collect::<Vec<_>>(), ink, window),
-        Pick::Marker => stroke(&shape.points.iter().map(at).collect::<Vec<_>>(), ink.opacity(0.4), window),
-        Pick::Line if shape.points.len() > 1 => stroke(&[at(&shape.points[0]), at(&shape.points[1])], ink, window),
+        Pick::Pencil => stroke(&shape.points.iter().map(at).collect::<Vec<_>>(), false, ink, window),
+        Pick::Marker => stroke(&shape.points.iter().map(at).collect::<Vec<_>>(), false, ink.opacity(0.4), window),
+        Pick::Line if shape.points.len() > 1 => stroke(&[at(&shape.points[0]), at(&shape.points[1])], false, ink, window),
         Pick::Arrow if shape.points.len() > 1 => {
             let (corners, base) = arrow_head(shape.points[0], shape.points[1], shape.width);
-            stroke(&[at(&shape.points[0]), at(&base)], ink, window);
+            stroke(&[at(&shape.points[0]), at(&base)], false, ink, window);
             let mut head = PathBuilder::fill();
             head.move_to(at(&corners[0]));
             head.line_to(at(&corners[1]));
@@ -1053,14 +1059,14 @@ fn paint_mark(mark: &Mark, preview: bool, origin: gpui::Point<gpui::Pixels>, win
                     window.paint_quad(fill(Bounds::new(at(&model::point(l, t)), size(px((r - l) as f32), px((b - t) as f32))), ink));
                 } else {
                     let (a, b) = (shape.points[0], shape.points[1]);
-                    stroke(&[at(&a), at(&model::point(b.x, a.y)), at(&b), at(&model::point(a.x, b.y)), at(&a)], ink, window);
+                    stroke(&[at(&a), at(&model::point(b.x, a.y)), at(&b), at(&model::point(a.x, b.y))], true, ink, window);
                 }
             }
         }
         Pick::Ellipse => {
             if let Some((l, t, r, b)) = corners {
                 let (cx, cy, rx, ry) = ((l + r) as f32 / 2.0, (t + b) as f32 / 2.0, (r - l) as f32 / 2.0, (b - t) as f32 / 2.0);
-                let ring: Vec<_> = (0..=64).map(|i| {
+                let ring: Vec<_> = (0..64).map(|i| {
                     let angle = i as f32 / 64.0 * std::f32::consts::TAU;
                     origin + point(px(cx + rx * angle.cos()), px(cy + ry * angle.sin()))
                 }).collect();
@@ -1075,7 +1081,7 @@ fn paint_mark(mark: &Mark, preview: bool, origin: gpui::Point<gpui::Pixels>, win
                         window.paint_path(path, ink);
                     }
                 } else {
-                    stroke(&ring, ink, window);
+                    stroke(&ring, true, ink, window);
                 }
             }
         }
@@ -1484,6 +1490,7 @@ impl Render for Shot {
                     let radius = match pick {
                         Pick::Number => Mark::new(pick, color, b.width, m, false, 0, None).radius(),
                         Pick::Pixelate | Pick::Blur => 2.0,
+                        Pick::Marker => (stroke_width(model::Tool::Marker, b.width) as f32 / 2.0).max(2.0),
                         _ => (stroke_width(model::Tool::Box, b.width) as f32 / 2.0).max(2.0),
                     };
                     let icon = icons.iter().find(|(i, _, _)| *i == pick).map_or(Lucide::Pencil, |(_, icon, _)| *icon);

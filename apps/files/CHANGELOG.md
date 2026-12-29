@@ -8,6 +8,10 @@
   mouse is; a click pastes it where you were writing. It has a search box, favorites, editing a text, its QR code and cleaning. The shortcut can be changed, or
   the history turned off, in Settings. On Linux it needs `wl-clipboard` and a Wayland desktop that lets programs
   follow the clipboard (KDE Plasma does); the shortcut is set by itself only on Plasma.
+- On Linux, an image can be set as the wallpaper from "More options".
+- On Windows, with the default explorer on, "Show in folder" of browsers and other programs selects the file, not
+  only opens its folder.
+- "Empty recycle bin" with the right button on the recycle bin of the sidebar.
 
 ## 0.4.2
 
