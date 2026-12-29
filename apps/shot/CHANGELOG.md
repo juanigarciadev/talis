@@ -1,5 +1,13 @@
 # Talis Shot
 
+## 0.2.3
+
+### Fixes
+
+- On Linux, the outline of a box or an ellipse closes: it no longer has a notch in one corner or a cut on one side.
+- On Linux, the tip under the mouse has the size of what the marker paints.
+- On Linux, the lines on screen have round ends and corners, as in the saved picture.
+
 ## 0.2.2
 
 ### Fixes
