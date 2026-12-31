@@ -51,6 +51,7 @@ Talis Files:
 - Updates only when you press **Update**.
 - Opens programs as administrator only when you ask, and Windows asks you to confirm.
 - Under **More options**, loads the menu extensions other programs have added to Windows.
+- Under **Convert to**, runs your installed `ffmpeg` or LibreOffice on the files you picked.
 - In a Git repository, runs your installed `git` to show the state of files, with the programs that the
   repository's own configuration could make it run turned off.
 

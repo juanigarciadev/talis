@@ -60,6 +60,25 @@ pub enum Address {
 /// A program found in the absolute folders of `path`. Never in the current folder: typing `cmd` must not
 /// run a `cmd.exe` that happens to be lying there.
 fn program(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    #[cfg(not(windows))]
+    return unix_program(name, path);
+    #[cfg(windows)]
+    windows_program(name, path)
+}
+
+/// Elsewhere a program is a file that may be run, whatever its name.
+#[cfg(not(windows))]
+fn unix_program(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt as _;
+    if name.is_empty() || name.contains('/') {
+        return None;
+    }
+    let runs = |file: &PathBuf| fs::metadata(file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    std::env::split_paths(path).filter(|dir| dir.is_absolute()).map(|dir| dir.join(name)).find(runs)
+}
+
+#[cfg(windows)]
+fn windows_program(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
     if name.is_empty() || name.contains(['\\', '/', ':']) {
         return None;
     }
@@ -654,17 +673,25 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("talis-address-{}", std::process::id()));
         fs::create_dir_all(dir.join("code")).unwrap();
         fs::create_dir_all(dir.join("bin")).unwrap();
-        for name in ["code.cmd", "tool.exe", "note.txt"] {
+        let (code, tool) = if cfg!(windows) { ("code.cmd", "tool.exe") } else { ("code", "tool") };
+        for name in [code, tool, "note.txt"] {
             fs::write(dir.join("bin").join(name), "").unwrap();
+        }
+        #[cfg(not(windows))]
+        for name in [code, tool] {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(dir.join("bin").join(name), fs::Permissions::from_mode(0o755)).unwrap();
         }
         let path = dir.join("bin").into_os_string();
         let go = |typed: &str| Address::Go(PathBuf::from(typed));
-        assert_eq!(address(&dir, "tool . -x", &path), Address::Run(dir.join("bin").join("tool.exe"), ". -x".into()));
+        assert_eq!(address(&dir, "tool . -x", &path), Address::Run(dir.join("bin").join(tool), ". -x".into()));
         assert_eq!(address(&dir, "code", &path), Address::Go(dir.join("code")));
         assert_eq!(address(&dir, "note.txt", &path), go("note.txt"));
         assert_eq!(address(&dir, "missing", &path), go("missing"));
         // Not from the open folder.
-        assert_eq!(address(&dir.join("bin"), "tool", std::ffi::OsStr::new("")), go("tool"));
+        // (Where programs have no extension, the typed name is the file itself.)
+        let here = if cfg!(windows) { go("tool") } else { Address::Go(dir.join("bin").join("tool")) };
+        assert_eq!(address(&dir.join("bin"), "tool", std::ffi::OsStr::new("")), here);
         fs::remove_dir_all(dir).unwrap();
     }
 

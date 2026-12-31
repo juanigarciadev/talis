@@ -2,6 +2,8 @@
 
 use talis_shared::window::WindowArea as _;
 use crate::i18n::{tr, trf};
+#[cfg(not(windows))]
+use gpui::{ExternalDragPayload, FileDragPaths};
 use talis_shared::{
     menu::AnimatedMenu as _,
     modal::{pill, popup},
@@ -588,6 +590,11 @@ fn shell_item(view: &WeakEntity<Explorer>, label: &str, enabled: bool, id: u32, 
 // The Lucide drawings for submenus: the library only paints SVG in them, and the icon bundle
 // included does not carry them.
 const IMAGE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>"#;
+const AUDIO_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>"#;
+const VIDEO_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/></svg>"#;
+const DOCUMENT_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>"#;
+const TABLE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 9v12"/><path d="M15 9v12"/></svg>"#;
+const SLIDES_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h20"/><path d="M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3"/><path d="m7 21 5-5 5 5"/></svg>"#;
 const ARCHIVE_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>"#;
 const GROUP_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg>"#;
 const NEW_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>"#;
@@ -696,6 +703,7 @@ fn builtin_meta(id: &str) -> Option<(Lucide, &'static str)> {
         "cut" => (L::Scissors, tr("Cut", "Cortar")),
         "copy" => (L::Copy, tr("Copy", "Copiar")),
         "paste" => (L::ClipboardPaste, tr("Paste", "Pegar")),
+        "terminal" => (L::SquareTerminal, tr("Open in terminal", "Abrir en terminal")),
         "compress" => (L::Archive, tr("Compress to ZIP", "Comprimir en ZIP")),
         "extract" => (L::PackageOpen, tr("Extract here", "Extraer aquí")),
         "copy_path" => (L::Link, tr("Copy path", "Copiar ruta")),
@@ -743,6 +751,20 @@ enum MenuPart {
     More(WeakEntity<Explorer>),
     /// Windows entries placed directly in the menu (the "New ▸" of the background).
     Shell(Vec<shellmenu::Entry>),
+}
+
+/// Where to add a row in the menu of the empty space: after the row of `found` and, without it, before the
+/// properties and their line, which stay last.
+fn after(parts: &[MenuPart], found: impl Fn(&Action) -> bool) -> usize {
+    let row = |wanted: &dyn Fn(&Action) -> bool| parts.iter().position(|p| matches!(p, MenuPart::Entry(_, _, _, action, _) if wanted(action)));
+    if let Some(at) = row(&found) {
+        return at + 1;
+    }
+    match row(&|a| matches!(a, Action::FolderProperties)) {
+        Some(at) if at > 0 && matches!(parts[at - 1], MenuPart::Separator) => at - 1,
+        Some(at) => at,
+        None => parts.len(),
+    }
 }
 
 /// What "New" offers on Linux, in groups; on Windows that list is the system's.
@@ -913,6 +935,8 @@ fn assemble(mut menu: PopupMenu, parts: Vec<MenuPart>, view: &WeakEntity<Explore
     for part in parts {
         menu = match part {
             MenuPart::Separator => menu.separator(),
+            #[cfg(not(windows))]
+            MenuPart::Entry(_, label, shortcut, Action::OpenTerminal, _) if let Some(picture) = terminal::icon() => menu.item(menu_item_pictured(view, picture, label, shortcut, Action::OpenTerminal)),
             MenuPart::Entry(icon, label, shortcut, action, color) => menu.item(menu_item_colored(view, icon, label, shortcut, action, color)),
             MenuPart::Group(label, drawing, inner) => {
                 let view = view.clone();
@@ -982,6 +1006,28 @@ impl MenuPart {
 
 fn menu_item(view: &WeakEntity<Explorer>, icon: Lucide, label: impl Into<SharedString>, shortcut: impl Into<SharedString>, action: Action) -> PopupMenuItem {
     menu_item_colored(view, icon, label, shortcut, action, None)
+}
+
+/// A row with a picture of its own, such as the icon of another program, in place of the drawing.
+#[cfg(not(windows))]
+fn menu_item_pictured(view: &WeakEntity<Explorer>, picture: PathBuf, label: SharedString, shortcut: SharedString, action: Action) -> PopupMenuItem {
+    let view = view.clone();
+    PopupMenuItem::element(move |_, _| {
+        div()
+            .flex()
+            .items_center()
+            .w_full()
+            .pr(px(6.0))
+            .gap(px(12.0))
+            .h(px(ROW))
+            .child(img(picture.clone()).size(px(15.0)).flex_none())
+            .child(label.clone())
+            .child(div().ml_auto().pl(px(24.0)).text_size(px(11.5)).opacity(0.6).child(shortcut.clone()))
+    })
+    .icon(no_column())
+    .on_click(move |_, _, cx| {
+        let _ = view.update(cx, |this, cx| this.act(action.clone(), cx));
+    })
 }
 
 /// Like `menu_item`; with a color, icon and text take that color (destructive actions).
@@ -1143,11 +1189,6 @@ impl Explorer {
                                 cx.notify();
                             }
                         }
-                    }
-                    InputEvent::Blur => {
-                        this.app.editing_address = false;
-                        this.app.address_stale = true;
-                        cx.notify();
                     }
                     _ => {}
                 }
@@ -1727,7 +1768,7 @@ impl Explorer {
         let (name, count, motion) = (title(&path), files.len(), self.animation > 0.0);
         let carried = files.clone();
         let view = cx.entity().downgrade();
-        el.on_drag(DragFiles(files), move |_, at, _, cx| {
+        let el = el.on_drag(DragFiles(files), move |_, at, _, cx| {
             let mut cards = Vec::new();
             // Dragging something unselected selects it.
             let _ = view.update(cx, |this, cx| {
@@ -1755,7 +1796,12 @@ impl Explorer {
                 }
             });
             cx.new(|_| Pile { cards, name: name.clone(), count, at, motion, trail: Vec::new(), born: Instant::now(), last: Instant::now() })
-        })
+        });
+        // Leaving the window the drag becomes the desktop's and drops into other programs. On Windows it is done
+        // in the drawing of the window (`extras::drag_out`): GPUI has no way of its own there.
+        #[cfg(not(windows))]
+        let el = el.external_drag_payload(|files: &DragFiles, _, _| Some(ExternalDragPayload::Files(FileDragPaths::new(files.0.iter().map(|p| (p.clone(), p.is_dir()))))));
+        el
     }
 
     /// Width of each grid cell: what is left after fitting the columns is shared.
@@ -1907,26 +1953,36 @@ impl Explorer {
                     MenuPart::Entry(icon, tr(en, es).into(), SharedString::default(), Action::GroupBy(group), None)
                 })
                 .collect();
-            let windows = parts.iter().position(|p| matches!(p, MenuPart::Windows(_) | MenuPart::More(_)));
-            parts.insert(windows.unwrap_or(parts.len()), MenuPart::Group(tr("Group by", "Agrupar por").into(), Some(GROUP_ICON), groups));
+            let at = after(&parts, |a| matches!(a, Action::Reload));
+            parts.insert(at, MenuPart::Group(tr("Group by", "Agrupar por").into(), Some(GROUP_ICON), groups));
         }
         // Without a "New" in the menu (taken out in the settings) the vault keeps its own row.
         if path.is_none() && !is_virtual(&self.app.dir()) && zips::split(&self.app.dir()).is_none() {
+            let mut extra = Vec::new();
             if !has_vault(&parts) {
-                parts.push(vault_part());
+                extra.push(vault_part());
             }
-            parts.push(entry(Lucide::Files, tr("Find duplicates", "Buscar duplicados"), Action::FindDuplicates(self.app.dir())));
+            extra.push(entry(Lucide::Files, tr("Find duplicates", "Buscar duplicados"), Action::FindDuplicates(self.app.dir())));
             if self.app.other.is_some() {
-                parts.push(entry(Lucide::Columns2, tr("Compare folders", "Comparar carpetas"), Action::CompareFolders));
+                extra.push(entry(Lucide::Columns2, tr("Compare folders", "Comparar carpetas"), Action::CompareFolders));
             }
+            let at = after(&parts, |a| matches!(a, Action::ShowUsage(_)));
+            parts.splice(at..at, extra);
         }
-        // Only when everything selected is images.
-        if path.is_some() && !targets.is_empty() && targets.iter().all(|p| ops::is_image(p)) {
-            let formats = ops::CONVERSIONS
-                .iter()
-                .map(|&(name, ext)| MenuPart::Entry(Lucide::Image, name.into(), SharedString::default(), Action::Convert(ext), None))
-                .collect();
-            parts.insert(compress.map_or(parts.len(), |i| i + 1), MenuPart::Group(tr("Convert to", "Convertir a").into(), Some(IMAGE_ICON), formats));
+        // Only when everything selected is of one family and there is something to convert it with.
+        if path.is_some()
+            && let Some((family, formats)) = convert::formats(&targets)
+        {
+            let (icon, drawn) = match family {
+                convert::Family::Picture => (Lucide::Image, IMAGE_ICON),
+                convert::Family::Audio => (Lucide::Music, AUDIO_ICON),
+                convert::Family::Video => (Lucide::Film, VIDEO_ICON),
+                convert::Family::Document => (Lucide::FileText, DOCUMENT_ICON),
+                convert::Family::Table => (Lucide::Sheet, TABLE_ICON),
+                convert::Family::Slides => (Lucide::Presentation, SLIDES_ICON),
+            };
+            let formats = formats.iter().map(|&(name, ext)| MenuPart::Entry(icon, name.into(), SharedString::default(), Action::Convert(ext), None)).collect();
+            parts.insert(compress.map_or(parts.len(), |i| i + 1), MenuPart::Group(tr("Convert to", "Convertir a").into(), Some(drawn), formats));
         }
         parts
     }
@@ -4922,6 +4978,12 @@ impl Render for Explorer {
         if std::mem::take(&mut self.app.focus_address) {
             self.address.update(cx, |s, cx| s.focus(window, cx));
             window.dispatch_action(Box::new(SelectAll), cx);
+        } else if self.app.editing_address && (self.focus.is_focused(window) || gpui::Focusable::focus_handle(self.search.read(cx), cx).is_focused(window)) {
+            // Typing a path ends when the focus goes elsewhere in the window. Not when the field merely loses it:
+            // its own menu (Paste) and other windows, such as the clipboard history, take it for a while.
+            self.app.editing_address = false;
+            self.app.address_stale = true;
+            cx.notify();
         }
         if self.app.dialog.is_some() && self.app.dialog_opened.is_none() {
             self.app.dialog_opened = Some(Instant::now());

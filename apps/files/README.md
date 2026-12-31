@@ -101,9 +101,22 @@ compressed files and hard links count in full, and what OneDrive keeps only in t
 
 ![Analyze space: the folder's contents by size next to its rings](docs/space.png)
 
-### Image conversion
-Right click one or more images, **Convert to** JPEG, PNG or WebP (lossless). The copy stays next to the
-original, overwriting nothing.
+### Conversion
+Right click one or more files of the same kind, **Convert to**. The copy stays next to the original, overwriting
+nothing.
+
+| From | To | Needs |
+|------|----|-------|
+| Pictures | JPEG, PNG, WebP (lossless) | Nothing |
+| Video | MP4, MKV, WebM, GIF, or only the sound as MP3 or WAV | `ffmpeg` |
+| Sound | MP3, M4A, OGG, Opus, FLAC, WAV | `ffmpeg` |
+| Documents (DOC, DOCX, ODT, RTF) | PDF, DOCX, ODT, TXT | LibreOffice |
+| Tables (XLS, XLSX, ODS, CSV) | XLSX, ODS, CSV (the first sheet), PDF | LibreOffice |
+| Presentations (PPT, PPTX, ODP) | PDF, PPTX, ODP | LibreOffice |
+
+Nothing is bundled: without the program a row needs, the menu does not offer it (on Windows, `ffmpeg` has to be in
+the `PATH`). MP4 and MKV keep every sound track, and take the picture as it is when they can, with nothing lost. An MP4
+is made in H.264 if the computer can encode it, and in AV1 if not (Fedora's `ffmpeg-free`, for one).
 
 ### Tags
 Right click → **Tag** adds a colored dot (red, orange, green, blue or purple). Tags in use show in the sidebar;
@@ -201,7 +214,7 @@ Ideas for later, in no particular order:
 - [x] **Command palette:** one shortcut and type any action.
 - [ ] **Open RAR without WinRAR**, with a pure-Rust reader. [rarchive](https://crates.io/crates/rarchive) is MIT
   licensed and could be a dependency; it is young, so it needs vetting first.
-- [ ] **Convert** from the right click menu: pictures, sound, video, documents and tables into other formats.
+- [x] **Convert** from the right click menu: pictures, sound, video, documents and tables into other formats.
 - [ ] **Organize rules** for a folder (by name, kind, size or age), shown in a preview and undoable, with nothing
   deleted for good.
 - [ ] **Open and Save dialogs of other programs** drawn by Talis Files.
@@ -300,8 +313,12 @@ read them without the password. Files go in as encrypted copies, so the original
 the window is closed, after 15 minutes without use or with **Lock vault**. A lost password cannot be recovered, and
 there is no recycle bin inside.
 
+### Open in terminal
+Right click the empty space of a folder: your terminal opens there. On Linux it is the one set in Plasma or GNOME (or
+`$TERMINAL`), with its icon; on Windows, Windows Terminal, or the command prompt without it.
+
 ### Commands in the address bar
-Type a program there, like `cmd`, `wt` or `code .`, and it runs in the open folder. A folder or file of that name wins.
+Type a program there, like `cmd`, `wt` or `code .` (on Linux, `konsole` or `code .`), and it runs in the open folder. A folder or file of that name wins.
 
 ### Make it yours
 
@@ -353,6 +370,7 @@ options are switches in **Settings** afterwards.
 - **Show in folder** of browsers and other programs opens Talis Files, with the default explorer on. **Open with** asks
   through the desktop's own chooser.
 - **Network locations**: shared folders (`smb://`), **SFTP** and WebDAV, connected through KDE's `kio-fuse`.
+- On Wayland, what is selected **drags out** of the window into other programs.
 - **Video and audio preview** with `ffmpeg` (it has to be installed), the same player for every format it opens.
 - **Hidden** in a file's properties adds or takes off the dot at the start of its name, which is what hides a file on
   Linux.

@@ -3,6 +3,7 @@
 mod clipboard;
 mod cloud;
 mod config;
+mod convert;
 mod compare;
 mod dupes;
 mod extras;
@@ -42,6 +43,7 @@ mod system;
 #[path = "system_linux.rs"]
 mod system;
 mod tags;
+mod terminal;
 #[cfg(windows)]
 mod tray;
 #[cfg(not(windows))]
@@ -533,6 +535,7 @@ enum Action {
     Cut,
     Copy,
     Paste,
+    OpenTerminal,
     Rename,
     Delete,
     NewFolder,
@@ -1346,6 +1349,7 @@ impl App {
             "send_qr" => Action::SendToPhone,
             "verify_hash" => Action::VerifyHash,
             "folder_properties" => Action::FolderProperties,
+            "terminal" => Action::OpenTerminal,
             "new_folder" => Action::NewFolder,
             "undo" => Action::Undo,
             "redo" => Action::Redo,
@@ -2443,7 +2447,7 @@ impl App {
             }
             Action::Convert(ext) => {
                 let (mut items, dir) = (self.targets(), self.dir());
-                items.retain(|p| ops::is_image(p));
+                items.retain(|p| convert::family(p).is_some());
                 if items.is_empty() || self.job.is_some() || self.read_only(&dir) {
                     return;
                 }
@@ -2451,13 +2455,20 @@ impl App {
                     let mut done = Done::default();
                     progress.say(tr("Converting", "Convirtiendo"));
                     progress.total_files.store(items.len() as u64, Relaxed);
-                    for source in &items {
+                    let sizes: Vec<u64> = items.iter().map(|p| fs::metadata(p).map_or(0, |m| m.len())).collect();
+                    progress.total_bytes.store(sizes.iter().sum(), Relaxed);
+                    let mut before = 0;
+                    for (source, size) in items.iter().zip(sizes) {
                         if progress.cancel.load(Relaxed) {
                             break;
                         }
-                        if let Err(e) = ops::convert_image(source, ext) {
+                        // A long video moves the bar by itself.
+                        let part = |part: f32| progress.bytes.store(before + (size as f64 * f64::from(part)) as u64, Relaxed);
+                        if let Err(e) = convert::convert(source, ext, progress, &part) {
                             done.errors.push(format!("{}: {e}", title(source)));
                         }
+                        before += size;
+                        progress.bytes.store(before, Relaxed);
                         progress.files.fetch_add(1, Relaxed);
                     }
                     done
@@ -2629,6 +2640,12 @@ impl App {
                 }
             }
             Action::FolderProperties => self.show_properties(self.dir()),
+            Action::OpenTerminal => {
+                let dir = self.dir();
+                if dir.is_dir() && !terminal::open(&dir) {
+                    self.dialog = Some(Dialog::Message(tr("Could not open a terminal.", "No se pudo abrir una terminal.").to_owned()));
+                }
+            }
             Action::SendToPhone => {
                 self.dialog = Some(match share::start(self.targets()) {
                     Ok(server) => Dialog::Phone(Arc::new(server)),

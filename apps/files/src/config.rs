@@ -138,7 +138,8 @@ pub struct MenuConfig {
 
 /// The current default lists. 2: the background menu has "New". 3: and no longer "New folder", which
 /// that submenu brings as "Folder". 4: the background menu has "Analyze space". 5: a shorter item menu.
-const MENU_REVISION: u32 = 5;
+/// 6: the background menu in sections, with "Open in terminal" and "Properties" last.
+const MENU_REVISION: u32 = 6;
 
 fn no_revision() -> u32 {
     0
@@ -156,7 +157,7 @@ impl Default for MenuConfig {
                 "delete", "-", "send_qr", "properties", "windows",
             ]),
             more: strings(&["copy_path", "add_to_tray", "verify_hash", "-", "windows"]),
-            background: strings(&["new", "paste", "undo", "select_all", "reload", "pin_here", "disk_usage", "folder_properties"]),
+            background: strings(&["new", "terminal", "-", "paste", "undo", "select_all", "-", "reload", "-", "pin_here", "disk_usage", "-", "folder_properties"]),
             destructive: strings(&["delete"]),
             revision: MENU_REVISION,
         }
@@ -332,12 +333,12 @@ pub struct Config {
 }
 
 /// The built-in actions that can go in a menu or the toolbar, or have a shortcut.
-pub const BUILTINS: [&str; 41] = [
+pub const BUILTINS: [&str; 42] = [
     "disk_usage", "send_qr", "verify_hash",
     "open", "open_in_tab", "open_with", "pin", "unpin", "cut", "copy", "paste", "compress", "extract", "copy_path", "rename", "delete",
     "properties", "new_folder", "undo", "redo", "select_all", "reload", "pin_here", "folder_properties", "back", "forward", "up", "edit_address",
     "new_tab", "close_tab", "toggle_hidden", "toggle_view", "settings", "preview", "deep_search", "search_everywhere", "split_view", "preview_panel", "add_to_tray",
-    "compare_folders", "command_palette",
+    "compare_folders", "command_palette", "terminal",
 ];
 
 /// Built-in shortcuts. Several are separated by comma. Arrows, Esc and typing to jump to a name
@@ -501,10 +502,11 @@ impl Config {
     pub fn sanitize(&mut self) {
         // Files with the default background menu of an earlier version: the current one is set. A list
         // the user customized is not touched, and after saving with the new revision it is not touched again.
-        let past: [Vec<String>; 3] = [
+        let past: [Vec<String>; 4] = [
             strings(&["new", "paste", "undo", "select_all", "reload", "pin_here", "folder_properties"]),
             strings(&["new_folder", "paste", "undo", "select_all", "reload", "pin_here", "folder_properties"]),
             strings(&["new_folder", "new", "paste", "undo", "select_all", "reload", "pin_here", "folder_properties"]),
+            strings(&["new", "paste", "undo", "select_all", "reload", "pin_here", "disk_usage", "folder_properties"]),
         ];
         if self.menu.revision < MENU_REVISION && past.contains(&self.menu.background) {
             self.menu.background = MenuConfig::default().background;
@@ -513,7 +515,8 @@ impl Config {
             "open", "open_in_tab", "open_with", "pin", "-", "cut", "copy", "compress", "extract", "copy_path", "paste", "-", "rename",
             "delete", "-", "properties", "windows",
         ]);
-        if self.menu.revision < MENU_REVISION {
+        // The item menu last changed in revision 5.
+        if self.menu.revision < 5 {
             if self.menu.items == past_items {
                 self.menu.items = MenuConfig::default().items;
             } else {
@@ -694,7 +697,7 @@ fn applies_builtin(id: &str, subject: Option<&Subject>) -> bool {
         ("extract", Some(s)) => s.is_archive,
         // Only valid in the item menu, or only in the empty space one.
         ("open" | "open_in_tab" | "open_with" | "pin" | "unpin" | "extract" | "copy_path" | "rename" | "delete" | "properties" | "send_qr" | "verify_hash", None) => false,
-        ("pin_here" | "folder_properties" | "new_folder" | "undo" | "redo" | "select_all" | "reload" | "disk_usage", Some(_)) => false,
+        ("terminal" | "pin_here" | "folder_properties" | "new_folder" | "undo" | "redo" | "select_all" | "reload" | "disk_usage", Some(_)) => false,
         _ => true,
     }
 }
@@ -848,6 +851,8 @@ mod tests {
         // "New folder" is gone: Windows' "New ▸" brings "Folder", and it is first in the menu.
         assert!(!background.contains(&Slot::Builtin("new_folder".into())) && !background.contains(&Slot::Windows));
         assert_eq!(background.first(), Some(&Slot::New));
+        assert_eq!(background.get(1), Some(&Slot::Builtin("terminal".into())));
+        assert_eq!(background.last(), Some(&Slot::Builtin("folder_properties".into())));
         // Windows "New": only on the empty space, never in an item's menu.
         assert!(background.contains(&Slot::New) && !config.menu_for(Some(&folder)).contains(&Slot::New));
         assert!(!background.contains(&Slot::Builtin("delete".into())));

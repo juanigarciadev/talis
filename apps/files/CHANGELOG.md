@@ -1,5 +1,20 @@
 # Talis Files
 
+## 0.4.4
+
+### Features
+
+- **Convert to** also takes sound, video, documents, tables and presentations. Sound and video need `ffmpeg`, and
+  documents, tables and presentations need LibreOffice; without them the menu does not offer it.
+- "Open in terminal" on the right click menu of the empty space, with the chosen terminal (and its icon on Linux).
+- That menu is split into sections, with "Properties" last.
+- On Linux, what is selected can be dragged out of the window into other programs (on Wayland).
+
+### Fixes
+
+- Pasting into the address bar from its right click menu or from the clipboard history: the field no longer closes.
+- On Linux, programs typed in the address bar, such as `konsole`, run in the open folder.
+
 ## 0.4.3
 
 ### Features
