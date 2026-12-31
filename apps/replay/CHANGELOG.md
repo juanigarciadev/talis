@@ -4,7 +4,7 @@
 
 ### Fixes
 
-- "Show in folder" of a clip selects it, not only opens its folder.
+- "Show in folder" of a clip selects it, not only opens its folder, and the file manager comes to the front.
 
 ## 0.3.0
 

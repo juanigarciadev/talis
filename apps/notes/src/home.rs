@@ -85,7 +85,7 @@ impl Notes {
             let (renamed, shown, pinning, doomed) = (path.clone(), path.clone(), path.clone(), path.clone());
             let (pin, pin_label) = if pinned { (Lucide::PinOff, tr("Unpin", "Desfijar")) } else { (Lucide::Pin, tr("Pin", "Fijar")) };
             menu.min_w(px(210.0))
-                .item(entry(&view, Lucide::FolderSearch, tr("Show in folder", "Mostrar en la carpeta"), None, move |_, _, _| reveal::show(&shown)))
+                .item(entry(&view, Lucide::FolderSearch, tr("Show in folder", "Mostrar en la carpeta"), None, move |_, _, cx| reveal::show(&shown, cx)))
                 .item(entry(&view, pin, pin_label, None, move |this, _, cx| {
                     this.state.toggle_pin(&pinning);
                     this.state.save();

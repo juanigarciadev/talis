@@ -13,6 +13,7 @@
 ### Fixes
 
 - Pasting into the address bar from its right click menu or from the clipboard history: the field no longer closes.
+- On Linux, "Show in folder" of another program and opening the program again bring the open window to the front.
 - On Linux, programs typed in the address bar, such as `konsole`, run in the open folder.
 
 ## 0.4.3

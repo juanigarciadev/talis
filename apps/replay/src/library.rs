@@ -824,7 +824,7 @@ impl Settings {
             .gap(px(2.0))
             .child(self.action(("reveal", index), Lucide::FolderOpen, tr("Show in folder", "Ver en la carpeta"), false, p).on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                talis_shared::reveal::show(&revealed);
+                talis_shared::reveal::show(&revealed, cx);
             }))
             .child({
                 let clip = clip.path.clone();

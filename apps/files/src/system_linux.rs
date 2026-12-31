@@ -77,8 +77,10 @@ pub fn first_instance() -> bool {
 
 /// Passes the folder (or nothing) to the window already open. `false` if it does not answer.
 pub fn forward(arg: &str) -> bool {
+    // The desktop gave this launch (Meta+E, "open with") the right to show a window: the open one gets it.
+    let arg = with_token(&std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default(), arg.to_owned());
     for _ in 0..20 {
-        if tell_running(arg) {
+        if tell_running(&arg) {
             return true;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -197,24 +199,45 @@ struct FileManager;
 
 #[zbus::interface(name = "org.freedesktop.FileManager1")]
 impl FileManager {
-    fn show_folders(&self, uris: Vec<String>, _startup_id: &str) {
+    fn show_folders(&self, uris: Vec<String>, startup_id: &str) {
         for path in uris.iter().filter_map(|uri| local_path(uri)) {
-            deliver(path);
+            deliver(with_token(startup_id, path));
         }
     }
 
-    fn show_items(&self, uris: Vec<String>, _startup_id: &str) {
+    fn show_items(&self, uris: Vec<String>, startup_id: &str) {
         // One window tab for each folder, however many of its items are asked for.
         let mut seen = std::collections::HashSet::new();
         for path in uris.iter().filter_map(|uri| local_path(uri)) {
             if seen.insert(std::path::Path::new(&path).parent().map(std::path::Path::to_path_buf)) {
-                deliver(format!("--reveal={path}"));
+                deliver(with_token(startup_id, format!("--reveal={path}")));
             }
         }
     }
 
     fn show_item_properties(&self, uris: Vec<String>, startup_id: &str) {
         self.show_items(uris, startup_id);
+    }
+}
+
+/// What goes before a request that came with the permission to bring the window to the front.
+const TOKEN: &str = "--token=";
+
+fn with_token(token: &str, request: String) -> String {
+    match token.is_empty() || token.contains('\n') {
+        true => request,
+        false => format!("{TOKEN}{token}\n{request}"),
+    }
+}
+
+/// Takes the permission out of a request and keeps it for the next time the window is brought to the front.
+pub fn take_token(text: &str) -> &str {
+    match text.strip_prefix(TOKEN).and_then(|rest| rest.split_once('\n')) {
+        Some((token, request)) => {
+            gpui_platform_linux::activate_next_with(token.to_owned());
+            request
+        }
+        None => text,
     }
 }
 
@@ -638,4 +661,15 @@ pub fn uninstall() -> io::Result<()> {
         fs::remove_dir_all(dir)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod token_tests {
+    #[test]
+    fn a_request_carries_the_permission_and_leaves_it() {
+        let sent = super::with_token("abc", "--reveal=/a b".to_owned());
+        assert_eq!(super::take_token(&sent), "--reveal=/a b");
+        assert_eq!(super::with_token("", "/a".to_owned()), "/a");
+        assert_eq!(super::take_token("/a"), "/a");
+    }
 }

@@ -548,9 +548,9 @@ impl Notes {
                                 cx.notify();
                             })),
                     )
-                    .child(icon_button("reveal", Lucide::FolderSearch, tr("Show in folder", "Mostrar en la carpeta"), false, &p).on_click(cx.listener(|this, _, _, _| {
+                    .child(icon_button("reveal", Lucide::FolderSearch, tr("Show in folder", "Mostrar en la carpeta"), false, &p).on_click(cx.listener(|this, _, _, cx| {
                         if let Some(doc) = &this.doc {
-                            reveal::show(&doc.path);
+                            reveal::show(&doc.path, cx);
                         }
                     })))
                     .child(icon_button("local-graph", Lucide::Waypoints, tr("Graph of this note", "Grafo de esta nota"), false, &p).on_click(cx.listener(|this, _, _, cx| {

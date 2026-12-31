@@ -1,5 +1,11 @@
 # Talis Notes
 
+## 0.1.4
+
+### Fixes
+
+- On Linux, "Show in folder" brings the file manager to the front.
+
 ## 0.1.3
 
 ### Features

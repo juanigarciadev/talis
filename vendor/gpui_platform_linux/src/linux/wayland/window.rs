@@ -1915,6 +1915,14 @@ impl PlatformWindow for WaylandWindow {
 
     fn activate(&self) {
         let state = self.borrow();
+        // Talis: the permission that came with the request, see `activation.rs`.
+        if let (Some(activation), Some(token)) = (
+            &state.globals.activation,
+            crate::linux::take_activation_token(),
+        ) {
+            activation.activate(token, &state.surface);
+            return;
+        }
         if let (Some(activation), Some(app_id)) = (&state.globals.activation, state.app_id.clone())
         {
             let token = activation.get_activation_token(

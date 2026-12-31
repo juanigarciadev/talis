@@ -1621,6 +1621,8 @@ impl App {
     /// Folders other launches sent to this window: each one in a new tab.
     fn receive_opened(&mut self) {
         for text in system::take_inbox() {
+            #[cfg(not(windows))]
+            let text = system::take_token(&text).to_owned();
             // "Show in folder" of another program: its folder, with it selected, even if it is a folder itself.
             let reveal = text.strip_prefix("--reveal=");
             // Another request to the program itself ("--quit-if-idle"), not a folder: with a window open it does not apply.

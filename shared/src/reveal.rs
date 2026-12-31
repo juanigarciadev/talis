@@ -2,8 +2,16 @@
 
 use std::path::Path;
 
+/// Through the desktop's portal, which asks whoever is the file manager and hands it the permission to come to the
+/// front, taken from the click that led here. Without a file manager, the folder alone is opened.
+#[cfg(not(windows))]
+pub fn show(path: &Path, cx: &gpui::App) {
+    cx.reveal_path(path);
+}
+
 /// On a thread of its own: the file manager may take a while to open.
-pub fn show(path: &Path) {
+#[cfg(windows)]
+pub fn show(path: &Path, _: &gpui::App) {
     let path = path.to_owned();
     std::thread::spawn(move || ask(&path));
 }
@@ -30,38 +38,5 @@ fn ask(path: &Path) {
         if com.is_ok() {
             CoUninitialize();
         }
-    }
-}
-
-/// Whoever is the file manager answers on the session bus; without one, the folder alone is opened.
-#[cfg(not(windows))]
-fn ask(path: &Path) {
-    use std::process::{Command, Stdio};
-    let told = Command::new("busctl")
-        .args(["--user", "call", "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1", "ShowItems", "ass", "1", &uri(path), ""])
-        .stdout(Stdio::null())
-        .status();
-    if !told.is_ok_and(|s| s.success()) && let Some(folder) = path.parent() {
-        let _ = Command::new("xdg-open").arg(folder).status();
-    }
-}
-
-#[cfg(not(windows))]
-fn uri(path: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt as _;
-    path.as_os_str().as_bytes().iter().fold(String::from("file://"), |mut uri, &byte| {
-        match byte {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => uri.push(byte as char),
-            _ => uri.push_str(&format!("%{byte:02X}")),
-        }
-        uri
-    })
-}
-
-#[cfg(all(test, not(windows)))]
-mod tests {
-    #[test]
-    fn a_path_is_written_as_an_address() {
-        assert_eq!(super::uri(std::path::Path::new("/a b/ñ#.md")), "file:///a%20b/%C3%B1%23.md");
     }
 }

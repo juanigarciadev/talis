@@ -51,6 +51,8 @@ windows = { version = "0.62", features = [
 ] }
 
 [target.'cfg(unix)'.dependencies]
+# The patched one (vendor/): it takes the permission to bring the window to the front.
+gpui_platform_linux = { version = "0.3.0", default-features = false }
 libc = "0.2"
 # Pasting from the clipboard history: the keys, through Plasma's protocol for that.
 wayland-client = "0.31"
