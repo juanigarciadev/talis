@@ -15,6 +15,7 @@ pub mod plasma_keys;
 pub mod player;
 pub mod qr;
 pub mod recycle;
+pub mod reveal;
 pub mod screens;
 pub mod setup;
 pub mod share;

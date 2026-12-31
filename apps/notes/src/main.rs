@@ -14,7 +14,7 @@ mod install;
 mod marks;
 mod md;
 mod motion;
-mod reveal;
+use talis_shared::reveal;
 #[cfg(not(windows))]
 mod single;
 mod store;

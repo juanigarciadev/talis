@@ -1,5 +1,11 @@
 # Talis Replay
 
+## 0.3.1
+
+### Fixes
+
+- "Show in folder" of a clip selects it, not only opens its folder.
+
 ## 0.3.0
 
 ### Features

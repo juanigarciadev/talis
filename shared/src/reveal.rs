@@ -1,4 +1,4 @@
-//! "Show in folder": the file manager opens on the note's folder with it selected, to send it or move it.
+//! "Show in folder": the file manager opens on the file's folder with it selected, to send it or move it.
 
 use std::path::Path;
 

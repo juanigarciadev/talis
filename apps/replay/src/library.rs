@@ -749,7 +749,7 @@ impl Settings {
 
     fn card(&self, index: usize, clip: &Clip, p: &Palette, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let info = self.library.info.get(&clip.path).cloned().unwrap_or_default();
-        let (path, folder) = (clip.path.clone(), clip.path.parent().map(Path::to_path_buf));
+        let path = clip.path.clone();
         let size = weight(clip.bytes);
         let exporting = self.library.exporting.as_ref() == Some(&clip.path);
         // Under the name: the game and the size, or what happened with the copy for Discord.
@@ -817,15 +817,14 @@ impl Settings {
                     })
                     .into_any_element(),
         };
+        let revealed = clip.path.clone();
         let buttons = div()
             .flex()
             .flex_none()
             .gap(px(2.0))
             .child(self.action(("reveal", index), Lucide::FolderOpen, tr("Show in folder", "Ver en la carpeta"), false, p).on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                if let Some(folder) = &folder {
-                    open(folder);
-                }
+                talis_shared::reveal::show(&revealed);
             }))
             .child({
                 let clip = clip.path.clone();
